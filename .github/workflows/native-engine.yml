@@ -1,0 +1,96 @@
+name: Native engine
+
+# Builds the C/C++ Remote Desktop engine from current upstream releases.
+on:
+  workflow_dispatch:
+  push:
+    paths: ['.github/workflows/native-engine.yml']
+
+permissions:
+  contents: read
+
+env:
+  FREERDP_TAG: 3.35.0
+  OPENSSL_VERSION: openssl-4.0.4
+  OPENSSL_SHA256: 88224ea8adb1e1802465e2c9095decc7ab8b44b55b9bcf734745bfc2acfa4cd2
+  NDK_VERSION: 29.0.13113456
+
+jobs:
+  engine:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: FreeRDP/FreeRDP
+          ref: ${{ env.FREERDP_TAG }}
+          path: vendor/FreeRDP
+          persist-credentials: false
+      - name: Tools
+        run: |
+          sudo apt-get install -y -q ninja-build pkg-config >/dev/null
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION" >/dev/null
+          cmake --version | head -1
+      - name: Apply TVComp changes
+        working-directory: vendor/FreeRDP
+        run: |
+          python3 - <<'PY'
+          import os, re
+          p = 'cmake/DepVersions.cmake'; s = open(p).read()
+          s, a = re.subn(r'set\(OPENSSL_VERSION "[^"]+"\)', f'set(OPENSSL_VERSION "{os.environ["OPENSSL_VERSION"]}")', s)
+          s, b = re.subn(r'set\(OPENSSL_HASH "[^"]+"\)', f'set(OPENSSL_HASH "SHA256={os.environ["OPENSSL_SHA256"]}")', s)
+          assert a == b == 1; open(p, 'w').write(s)
+          # Join the session thread before freeing the context it uses.
+          p = 'client/Android/Studio/freeRDPCore/src/main/cpp/android_freerdp.c'; s = open(p).read()
+          old = '\tif (inst)\n\t\tfreerdp_client_context_free(inst->context);\n'
+          new = ('\tif (inst)\n\t{\n\t\tandroidContext* ctx = (androidContext*)inst->context;\n'
+                 '\t\tif (ctx && ctx->thread)\n\t\t{\n\t\t\t(void)WaitForSingleObject(ctx->thread, INFINITE);\n'
+                 '\t\t\t(void)CloseHandle(ctx->thread);\n\t\t\tctx->thread = nullptr;\n\t\t}\n'
+                 '\t\tfreerdp_client_context_free(inst->context);\n\t}\n')
+          assert s.count(old) == 1; open(p, 'w').write(s.replace(old, new))
+          PY
+          git diff --stat
+      - name: Build
+        run: |
+          src=vendor/FreeRDP/client/Android/Studio/freeRDPCore/src/main
+          cmake -S $src/cpp -B build -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_HOME/ndk/$NDK_VERSION/build/cmake/android.toolchain.cmake" \
+            -DCMAKE_MAKE_PROGRAM="$(command -v ninja)" \
+            -DANDROID_ABI=armeabi-v7a -DANDROID_PLATFORM=android-26 -DCMAKE_BUILD_TYPE=Release \
+            -DWITH_FFMPEG=OFF -DWITH_OPENH264=ON -DWITH_OPUS=OFF -DWITH_PNG=OFF -DWITH_JPEG=OFF -DWITH_WEBP=OFF -DWITH_CJSON=OFF
+          cmake --build build --parallel "$(nproc)" > build.log 2>&1 || { grep -nE "error|Error|FAILED" build.log | head -40; tail -40 build.log; exit 1; }
+          mkdir -p out
+          find $src/jniLibs/armeabi-v7a -maxdepth 1 -name '*.so' -exec cp {} out/ \;
+          cp "$(find build -name libfreerdp-android.so | head -1)" out/
+          "$ANDROID_HOME/ndk/$NDK_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" --strip-unneeded out/*.so
+      - name: Check against the app
+        run: |
+          nm="$ANDROID_HOME/ndk/$NDK_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          ls -l out; echo; ls -l app/src/main/jniLibs/armeabi-v7a
+          strings out/libcrypto.so | grep -m1 -E '^OpenSSL [0-9]'
+          strings out/libwinpr3.so | grep -m2 -E '^3\.[0-9]+\.[0-9]+'
+          # Every native method the app declares must exist.
+          "$nm/llvm-nm" -D --defined-only out/libfreerdp-android.so | grep -o 'LibFreeRDP_.*' | sed 's/LibFreeRDP_//;s/_1/_/g' | sort > have.txt
+          grep -oE 'static native [A-Za-z]+ [a-zA-Z0-9_]+' app/src/main/java/com/freerdp/freerdpcore/services/LibFreeRDP.java | awk '{print $NF}' | sort > need.txt
+          echo "missing native methods:"; comm -13 have.txt need.txt | tee missing.txt; test ! -s missing.txt
+          # Every library needed must be bundled or part of Android.
+          for f in out/*.so; do "$nm/llvm-readelf" -d "$f" | sed -n "s/.*NEEDED.*\[\(.*\)\]/\1/p"; done | sort -u | while read -r n; do
+            [ -f "out/$n" ] || echo "system library: $n"; done
+      - name: App with this engine
+        run: |
+          rm app/src/main/jniLibs/armeabi-v7a/*.so && cp out/*.so app/src/main/jniLibs/armeabi-v7a/
+          chmod +x gradlew
+          JAVA_HOME="$JAVA_HOME_17_X64" ./gradlew assembleRelease -PtestBuild
+          (cd out && sha256sum *.so > SHA256SUMS)
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: engine
+          path: |
+            out/
+            app/build/outputs/apk/release/*.apk
+            build.log
+          retention-days: 14

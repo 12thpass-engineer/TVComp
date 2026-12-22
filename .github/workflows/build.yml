@@ -8,50 +8,59 @@ permissions:
   contents: read
 
 jobs:
-  build:
+  # Independent jobs, so tests, lint and both apps run at the same time.
+  check:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: tests
+            run: ./gradlew testDebugUnitTest
+          - name: lint
+            run: ./gradlew lintRelease
+          - name: app
+            run: ./gradlew assembleRelease
+          - name: test-app
+            run: ./gradlew assembleRelease -PtestBuild
+    name: ${{ matrix.name }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: 17
-      - name: Unit tests
-        run: chmod +x gradlew && ./gradlew --no-daemon testDebugUnitTest
-      - name: Lint
-        run: ./gradlew --no-daemon lintRelease || true
-      - name: Build app and side-by-side test app
+          cache: gradle
+      - run: chmod +x gradlew
+      - run: ${{ matrix.run }}
+      - name: Count tests
+        if: matrix.name == 'tests' && always()
         run: |
-          mkdir -p out
-          ./gradlew --no-daemon assembleRelease
-          cp app/build/outputs/apk/release/app-release.apk out/TVComp-throwaway-key.apk
-          ./gradlew --no-daemon assembleRelease -PtestBuild
-          cp app/build/outputs/apk/release/app-release.apk out/TVComp-Test.apk
-      - name: Check what was built
-        run: |
-          bt=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
-          for f in out/*.apk; do
-            echo "== $f"
-            "$bt/aapt2" dump badging "$f" | grep -E "^package|application-label:|native-code|debuggable" || true
-            "$bt/apksigner" verify --print-certs "$f" | head -3
-          done
           python3 - <<'PY'
           import glob, xml.etree.ElementTree as E
           t = f = 0
           for p in glob.glob('app/build/test-results/testDebugUnitTest/*.xml'):
               r = E.parse(p).getroot(); t += int(r.get('tests')); f += int(r.get('failures')) + int(r.get('errors'))
-          print(f'unit tests: {t} run, {f} failed')
+              print(p.split('/')[-1], r.get('tests'), r.get('failures'))
+          print(f'UNIT TESTS: {t} run, {f} failed')
           PY
-          (cd out && sha256sum *.apk | tee SHA256SUMS)
-      - uses: actions/upload-artifact@v4
+      - name: Inspect the app
+        if: matrix.name == 'app' || matrix.name == 'test-app'
+        run: |
+          apk=app/build/outputs/apk/release/app-release.apk
+          bt=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$bt/aapt2" dump badging "$apk" | grep -E "^package|application-label:|native-code|debuggable" || true
+          "$bt/apksigner" verify --print-certs "$apk" | head -3
+          sha256sum "$apk"
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: tvcomp
+          name: ${{ matrix.name }}
           path: |
-            out/
-            app/build/reports/lint-results-release.txt
-            app/build/reports/tests/
+            app/build/outputs/apk/release/*.apk
+            app/build/reports/
+          if-no-files-found: ignore
           retention-days: 14
