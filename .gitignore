@@ -1,0 +1,8 @@
+.gradle/
+**/build/
+local.properties
+.idea/
+.native-build/
+vendor/FreeRDP/.git/
+vendor/FreeRDP/client/Android/Studio/freeRDPCore/src/main/jniLibs/
+vendor/FreeRDP/client/Android/Studio/freeRDPCore/src/main/cpp/external/
