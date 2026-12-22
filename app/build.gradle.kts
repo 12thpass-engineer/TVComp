@@ -20,6 +20,9 @@ android {
         targetSdk = 35
         versionCode = 2
         versionName = "0.1.1"
+        // The Remote Desktop engine is 32-bit ARM only. Without this, small 64-bit library files make
+        // a 64-bit TV install the app in 64-bit mode, where the engine can never load.
+        ndk { abiFilters += "armeabi-v7a" }
         if (testBuild) applicationIdSuffix = ".test"
         manifestPlaceholders["appLabel"] = if (testBuild) "TVComp Test" else "TVComp"
     }
