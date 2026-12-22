@@ -138,6 +138,17 @@ internal object RdpConnectionArgs {
     }
 }
 
+/** Adds a next step to engine messages that are true but not useful on their own. */
+internal object RdpErrorText {
+    fun explain(detail: String): String =
+        if (detail.contains("negotiating security", ignoreCase = true)) {
+            "$detail\nThis computer may only offer old, unprotected Remote Desktop security. " +
+                "Turn on Network Level Authentication in its Remote Desktop settings."
+        } else {
+            detail
+        }
+}
+
 /** Decisions about a computer's saved certificate fingerprint. */
 internal object ServerTrust {
     fun isTrusted(saved: String?, presented: String): Boolean =
@@ -449,13 +460,7 @@ class RdpSessionView @JvmOverloads constructor(
             }
             if (state == "ConnectionFailure" || state == "Disconnected") {
                 val errDetail = if (state == "ConnectionFailure") {
-                    val raw = LibFreeRDP.freerdp_get_last_error_string(id).orEmpty()
-                    if (!everConnected && raw.contains("SECURITY_NEGO", ignoreCase = true)) {
-                        "$raw\nThis computer may only offer old, unprotected Remote Desktop security. " +
-                            "Turn on Network Level Authentication on it."
-                    } else {
-                        raw
-                    }
+                    LibFreeRDP.freerdp_get_last_error_string(id).orEmpty()
                 } else {
                     ""
                 }
@@ -487,7 +492,7 @@ class RdpSessionView @JvmOverloads constructor(
                         if (onConnectionFailed != null) {
                             terminalNotified = true
                             report("")
-                            onConnectionFailed?.invoke(isAuth, errDetail)
+                            onConnectionFailed?.invoke(isAuth, RdpErrorText.explain(errDetail))
                         } else {
                             report("Connection failed: $errDetail")
                         }

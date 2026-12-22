@@ -46,10 +46,17 @@ class SessionSafetyTest {
             RdpDisconnectOutcome.CONNECTION_ERROR,
             RdpDisconnectClassifier.classifyStateEvent(
                 state = "ConnectionFailure",
-                errorString = "ERRCONNECT_SECURITY_NEGO_CONNECT_FAILED\nTurn on Network Level Authentication on it.",
+                errorString = "The connection failed at negotiating security settings.",
                 didAuthenticate = false,
                 everConnected = false,
             ),
         )
+    }
+
+    @Test
+    fun legacyOnlyComputerGetsANextStep() {
+        val text = RdpErrorText.explain("The connection failed at negotiating security settings.")
+        assertTrue(text.contains("Network Level Authentication"))
+        assertEquals("Other problem", RdpErrorText.explain("Other problem"))
     }
 }
