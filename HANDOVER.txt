@@ -1,0 +1,193 @@
+TVComp — production handover
+Updated 2026-11-22
+
+CURRENT STATE
+This directory is the only active project. TVComp-production.apk is the current distributable.
+The owner explicitly selected the latest anonymous build and designated it production.
+Former production/test snapshots and obsolete APKs have been retired after a fresh backup was verified.
+Use this source. Do not reconstruct the app or restore old snapshots as the working version.
+Public identity is TVComp. Keep company, creator and social credits removed from app-owned UI.
+
+PRODUCT AND ARCHITECTURE
+Android TV direct RDP client for connecting to a computer the user can access.
+No hosted backend, cloud account, subscription, Play billing or payment gateway is implemented.
+A future paid Play Store offering was discussed only.
+Kotlin/Jetpack Compose UI, Java JNI bridge, C/C++ FreeRDP and native dependencies.
+Single MainActivity with state-driven screen selection.
+Application ID/namespace com.example.tvremote. Version 0.1.0, code 1.
+minSdk 26, compileSdk 35, targetSdk 35, Java 17.
+Gradle 8.10.2, AGP 8.7.3, Kotlin and Compose plugin 2.0.21.
+Compose BOM 2025.01.00, activity-compose 1.10.0, lifecycle 2.8.7,
+DataStore 1.1.2 and security-crypto dependency 1.1.0-alpha06.
+Actual password vault uses Android Keystore AES-GCM.
+FreeRDP revision b8bb13faf0544e21d48cebc13fa2ddf03ad31420.
+Only armeabi-v7a native libraries are packaged.
+The current APK uses the existing development/debug signing certificate.
+Public release signing, release readiness and Play Store publication remain to be completed.
+Do not describe this internal production designation as release certification.
+
+MODULE MAP (all paths relative to the current project root)
+app/src/main/AndroidManifest.xml
+    TV launcher entry, INTERNET permission, optional accessibility service, landscape config.
+app/src/main/java/com/example/tvremote/MainActivity.kt
+    Activity lifecycle, event dispatch, screen state, profile model/session state, Home, About, session UI, reconnect and shortcut UI.
+app/src/main/java/com/example/tvremote/OnboardingAndSettingsUi.kt
+    Shared TvButton, current eight-step welcome guide, keyboard/settings controls, older guide helper components, OnboardingClip video renderer.
+app/src/main/java/com/example/tvremote/AddComputerAndAuthUi.kt
+    Add/edit wizard, input fields, hardware keyboard/IME suppression, username/password prompts, certificate prompt presentation, field validation.
+app/src/main/java/com/example/tvremote/VisualEffects.kt
+    UI tokens, responsive size specification, focus effects, sound helpers, legacy backgrounds.
+app/src/main/java/com/example/tvremote/ProfileStore.kt
+    SharedPreferences profile JSON and CredentialVault using Android Keystore AES/GCM/NoPadding.
+app/src/main/java/com/example/tvremote/RdpSessionView.kt
+    FreeRDP context/native session lifecycle, worker thread, bitmap rendering, mouse/pointer events, authentication and certificate callbacks, keyboard sink, disconnect/cleanup.
+app/src/main/java/com/example/tvremote/SessionInputRouter.kt
+    Activity/accessibility input ownership, session eligibility, generation tracking, held-key cleanup and delivery failure protection.
+app/src/main/java/com/example/tvremote/KeyboardCaptureService.kt
+    Optional Accessibility key-event filter. Separate in-app opt-in and system enable state, capture modes, repeat handling.
+app/src/main/java/com/example/tvremote/DeviceClassifier.kt
+    Differentiates TV remote, real keyboard and other devices; per-device role overrides.
+app/src/main/java/com/example/tvremote/KeyCapturePolicy.kt
+    Paired press/release consumption and stale event recovery.
+app/src/main/java/com/example/tvremote/RdpKeyMapper.kt
+    Android key and scan-code conversion into remote virtual keys, Unicode and shortcuts.
+app/src/main/java/com/example/tvremote/InputDiagnostics.kt
+    Input state/counters and optional diagnostics.
+app/src/main/java/com/freerdp/freerdpcore/services/LibFreeRDP.java
+    Narrow Java/native bridge.
+app/src/main/jniLibs/armeabi-v7a
+    Prebuilt FreeRDP, WinPR, OpenH264, OpenSSL and related shared libraries.
+vendor/FreeRDP
+    Upstream source plus local patches and Git history.
+scripts/build-rdp-native.sh
+    Native engine rebuild using NDK 29.0.13113456 and CMake 3.22.1.
+app/src/main/res/raw/scene_*.mp4
+    Eight shipped square onboarding animations.
+app/src/main/res/drawable/app_icon.xml and tv_banner.xml
+    Current project launcher art. Retain the approved current launcher art unless the owner requests changes.
+app/src/test
+    Existing input routing/policy tests. Read before changing input behavior.
+
+CURRENT UX
+Dark graphite theme with mint/teal accents. Static non-session background.
+Current welcome guide has eight informational pages: welcome, requirements, keyboard/mouse, address guidance, naming guidance, credential guidance, connection guidance, and ready-to-add.
+It is still an informational guide. Address/name/credentials are entered in the EXISTING separate Add Computer wizard after the guide.
+Full integrated eight-step data-entry onboarding, persistent non-secret drafts and minimal Home redesign were discussed but remain unfinished.
+The source contains older onboarding helpers and legacy video-background code. Their presence does not mean those designs are the active entry point.
+Home still uses the older sidebar/computer profile layout.
+User likes the cleaner welcome UI and supplied right-panel line animations with a subtle outer border/divider.
+Artwork is square 1080x1080 H.264, 24 fps, five-second loops, silent.
+The shipped scene_*.mp4 files in app/src/main/res/raw are the current onboarding media.
+The old datacenter montage remains bundled but is not the current background. MEDIA_ATTRIBUTION.md records Pexels sources.
+
+CRITICAL HISENSE RENDERING FIX
+VideoView/SurfaceView caused welcome headings, paragraphs and other Compose content to flash then disappear while video stayed visible.
+The final fix uses TextureView + MediaPlayer in OnboardingClip, CompositingStrategy.Offscreen on the welcome root and postInvalidateOnAnimation from texture updates.
+Preserve these when changing onboarding media. The player loops silently and releases resources during composition/surface teardown, with pause/resume lifecycle handling.
+Latest observed verification showed the text and controls visible with animation playing on the first page. All eight pages still require full on-device navigation/long-run verification.
+An earlier screenshot after switching to TextureView alone looked correct initially but later lost content. Do not treat a single opening frame as proof.
+
+CONNECTION AND INPUT BEHAVIOR
+Profiles store name, host, port, username and saved-password flag. Default RDP port is 3389; custom hostname:port input is supported.
+Password saving uses the existing CredentialVault. Saved secrets are for connection use, not plaintext reveal.
+Certificate confirmation offers temporary/permanent trust and changed-certificate handling. Persistent server-certificate trust is not certificate-based user authentication.
+Session uses physical keyboard and mouse. Home checks for both before connection.
+Remote arrows can move the remote pointer, OK clicks, and Back returns to Home/disconnects the client.
+Resume reconnects to the prior computer; it does not promise an uninterrupted connection.
+Special computer keys use optional Accessibility service. Basic typing works through the Activity.
+Session eligibility includes foreground/resumed/focus, attached view, ready session and generation. Losing focus releases held keys.
+Accessibility service can remain system-bound after the Activity closes if enabled in TV settings, though forwarding is gated to eligible sessions. App-level off and system-service enable are different states.
+Activity pause currently stops eligible input but does not itself guarantee RDP disconnection. Check lifecycle if changing background behavior.
+Do not assume all OEM-reserved keys can be intercepted. Supported behavior requires real keyboard testing.
+
+SECURITY AND DATA
+CredentialVault key material is device-local Android Keystore. Manifest disables Android backup.
+This backup contains source/build files, not TV app-private profiles, saved passwords or Keystore material.
+A copied debug signing key is included to preserve the existing development signature where desired. It is not a Play Store release key.
+No production signing or payment secrets have been provided here.
+Keep upstream copyright notices and licenses even though creator branding was removed from TVComp UI.
+About privacy copy includes historical claims that deserve technical review before publication, particularly wording about credentials never leaving the TV: authentication necessarily communicates with the selected RDP server.
+
+KNOWN LIMITATIONS AND PRIORITIZED NEXT WORK
+1. Full navigation and video-loop regression check across eight pages on actual TVs.
+2. Complete the integrated onboarding setup journey using existing validation and vault APIs.
+3. Simplify Home and settings to match the approved minimal concepts.
+4. More complete physical keyboard, reserved keys, layout, mouse and reconnect testing.
+5. Native ABIs beyond armeabi-v7a.
+6. RD Gateway, certificate/smart-card USER logon, audio, clipboard and automatic reconnect are not established as complete. Inspect actual implementation before advertising any.
+7. Full resolution/aspect/performance verification on 720p/1080p/4K panels.
+8. Release license audit, signing, privacy and Play Store readiness before public distribution.
+
+
+OPERATING MECHANISM
+1. Read this document and inspect the active code before modifying it.
+2. All current application edits belong in Production_App.
+3. Its TVComp-production.apk is the sole named distributable.
+4. Current backup is HandOver/TVComp_claude, containing one snapshot plus rebuild tools.
+5. Rebuild from the backup with 04_Handover/rebuild-production.sh into a new temporary folder.
+6. Build and validate requested changes before replacing the canonical APK.
+7. Refresh the backup after approved changes. Do not add duplicate test environments unless requested.
+8. Keep the existing input engine, encryption and certificate checks unless a requested fix requires changes.
+9. Preserve vendor copyright, licenses and local FreeRDP patches.
+10. Connect to, install on or erase app data on a TV only when the owner requests it.
+
+BACKUP AND DEVICE STATE
+The backup contains source/build assets, native dependency source archives and the debug signing key, not TV-private credentials,
+profiles or Android Keystore secrets.
+TV deployment was not changed by the source consolidation.
+The last known installed version was the illustrated build with prior credits;
+the newer anonymous APK must be installed when the owner requests a TV update.
+Archived binary updates can differ byte-for-byte when rebuilt due to timestamps or packaging metadata.
+Verify signer and application ID, and use the provided SHA-256 manifest for exact file integrity.
+
+SOURCE-ONLY BACKUP UPDATE, 2026-11-22
+Prerequisite SDK/JDK/NDK applications and Gradle caches have been removed.
+Install JDK 17 and Android SDK 35 separately. The wrapper resolves Gradle/dependencies.
+03_Build_Support retains only native source archives and the debug signing key.
+Read the updated REBUILD_AND_RESTORE.txt before running rebuild-production.sh.
+
+
+==================================================================
+RELEASE UPDATE 2026-11-22: UX REFRESH PROMOTED TO PRODUCTION
+==================================================================
+The former UX test copy (UX_Test, app id com.example.tvremote.uxtest) was promoted into this
+project and then deleted. This directory is still the ONLY active project.
+Package/ID unchanged: com.example.tvremote, version 0.1.0 (1). Same debug signing key
+(certificate SHA-256 e22bf0bb155d3976e299f733b1eb6995705340c16d60164dc99d4e8762ba02ba).
+New TVComp-production.apk SHA-256: 0ec064d4a2b6d9612bb2d34767a443435d8e2ec4947705cdc3f07a4018dc046b
+The previous APK/source (SHA-256 1f85b51a...d7d044) remains in the original Windows backup
+(G:ClaudeAppsTVComp_claude) and possibly inside HandOver/TVComp_claude.7z. It was removed from the live project on purpose.
+
+WHAT CHANGED
+- Look: near-black centre, volt (#D8FF3D) focus and primary actions, cyan/coral/mint accents.
+  New files: UxKit.kt (glyphs, status chips, step bar, notice) and GearGate.kt (setup dialog).
+  VisualEffects.kt holds UxBackground and the colour tokens (names kept, values changed).
+- Welcome guide: 6 pages (Welcome, How it works, Keyboard and mouse, Special keys, Keep ready,
+  Ready). Drawn Compose animations replace the MP4 clips (old clips/helpers stay, unused).
+- Home: tile grid, one computer per tile (OK connects), Edit/Remove under the selected tile, one
+  status pill, footer links; no sidebar, no Resume card. First computer is focused on launch.
+- Add computer wizard: 4 steps (name, address, username with a .\ local-account toggle, password and
+  save toggle). The TV on-screen keyboard is never shown there; a physical keyboard is required.
+- Hard requirements before Add, Edit or Connect: physical keyboard, mouse AND Special keys
+  (accessibility key capture). GearGate.kt shows what is missing and continues by itself.
+- Basic typing mode is removed. KeyboardCaptureService: app-level opt-in retired; consent flag
+  'disclosure_accepted'; ensureServiceEnabledIfPossible re-enables the service after a force-stop or
+  update ONLY IF consent exists AND WRITE_SECURE_SETTINGS was granted over adb:
+    adb shell pm grant com.example.tvremote android.permission.WRITE_SECURE_SETTINGS
+  Otherwise the user must switch it on again in TV Settings (Play Store users cannot grant it).
+- Pointer input: only a real mouse drives the remote pointer. TV remote arrows/OK no longer move it
+  (SessionInputRouter). Many TVs (Hisense verified) forward a real mouse as a system 'Virtual' device
+  (id -1); RdpSessionView accepts that only while a real mouse is attached.
+  DeviceClassifier.isMouseDevice plus device overrides (Auto, Keyboard, Mouse, TV remote, Ignore) in
+  Keyboard & Keys. Note: real mice may declare no motion axes, so axes are NOT required.
+- Fix: keys ignored on the first connection after launch. The router never read the session view's
+  current window focus; RdpSessionView now seeds it on attach and on connect.
+- Disclaimers: 'Good to know before you connect' once per computer (prefs file 'disclaimers'); notes
+  about wireless keyboards and missing mice in the guide and the setup dialog.
+
+KNOWN LIMITS
+- A wireless keyboard's USB dongle looks like a keyboard even when the keyboard is off or flat.
+- Remote controls of other brands that act as pointers are untested; only Hisense data was captured.
+- RDP is not suited to video, streaming or games (stated in the app).
+- Keyboard & Keys settings still contain developer options (capture mode, key log).
+- Home does not yet cover more than a few computers per row (grid has not been tested with many).
