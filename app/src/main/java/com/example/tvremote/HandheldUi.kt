@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import kotlinx.coroutines.delay
 
 /** Two columns side by side; on a narrow phone or window one below the other. A TV is always wide. */
 @Composable
@@ -401,6 +402,19 @@ internal fun BoxScope.HandheldSessionControls(onMenu: () -> Unit) {
         val row = if (typing) with(density) { keyRow.roundToPx() } else 0
         RdpSessionView.active?.setCoveredBottom(imeBottom + row)
     }
+    var wasTyping by remember { mutableStateOf(false) }
+    LaunchedEffect(typing) {
+        if (wasTyping && !typing) RdpSessionView.active?.onScreenKeyboardClosed()
+        wasTyping = typing
+    }
+    // The bar shrinks to one small button so it does not cover the computer's own tabs and title bars.
+    var open by remember { mutableStateOf(true) }
+    LaunchedEffect(open, typing, HandheldSession.touchMode) {
+        if (open && !typing) {
+            delay(6000)
+            open = false
+        }
+    }
     Row(
         Modifier
             .align(Alignment.TopCenter)
@@ -411,6 +425,10 @@ internal fun BoxScope.HandheldSessionControls(onMenu: () -> Unit) {
             .padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (!open && !typing) {
+            HhKey(if (HandheldSession.microphoneOn) "\u2022\u2022\u2022 Mic on" else "\u2022\u2022\u2022") { open = true }
+            return@Row
+        }
         if (!HandheldSession.desktop) {
             HhKey(if (typing) "Hide keyboard" else "Keyboard") {
                 if (typing) RdpSessionView.active?.hideScreenKeyboard() else RdpSessionView.active?.showScreenKeyboard()

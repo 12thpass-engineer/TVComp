@@ -965,10 +965,15 @@ class RdpSessionView @JvmOverloads constructor(
 
     // On-screen keyboard. Text goes out as characters, so any language works; keys and shortcuts go
     // out as key presses.
-    override fun onCheckIsTextEditor(): Boolean = !FormFactor.isTv
+    // The view is a text field only while the user wants the on-screen keyboard. Otherwise keyboard
+    // apps would pop up, or swallow keys, when a real keyboard is used.
+    private var wantsScreenKeyboard = false
+
+    override fun onCheckIsTextEditor(): Boolean = !FormFactor.isTv && wantsScreenKeyboard
 
     override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
         if (FormFactor.isTv) return super.onCreateInputConnection(outAttrs)
+        if (!wantsScreenKeyboard) return null
         // "Visible password" keeps keyboards from learning or predicting what is typed.
         outAttrs.inputType = InputType.TYPE_CLASS_TEXT or
             InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
@@ -1063,8 +1068,19 @@ class RdpSessionView @JvmOverloads constructor(
     }
 
     fun showScreenKeyboard() {
+        val imm = context.getSystemService(InputMethodManager::class.java) ?: return
+        wantsScreenKeyboard = true
         requestFocus()
-        context.getSystemService(InputMethodManager::class.java)?.showSoftInput(this, 0)
+        imm.restartInput(this)
+        // Some keyboards are not ready in the same moment, so ask once more.
+        if (!imm.showSoftInput(this, 0)) postDelayed({ if (wantsScreenKeyboard) imm.showSoftInput(this, 0) }, 150L)
+    }
+
+    /** The on-screen keyboard is gone, whoever closed it. */
+    fun onScreenKeyboardClosed() {
+        if (!wantsScreenKeyboard) return
+        wantsScreenKeyboard = false
+        context.getSystemService(InputMethodManager::class.java)?.restartInput(this)
     }
 
     fun hideScreenKeyboard() {
