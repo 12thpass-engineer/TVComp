@@ -29,7 +29,8 @@ jobs:
       - name: Get the app
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release download builds -p TVComp-Mobile-to-sign.apk
+        # A build may be replacing the file at this moment.
+        run: for i in 1 2 3 4 5 6; do gh release download builds -p TVComp-Mobile-to-sign.apk && break; sleep 20; done; test -f TVComp-Mobile-to-sign.apk
       - name: Start a virtual device
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules >/dev/null
@@ -39,9 +40,13 @@ jobs:
           image="system-images;android-${{ matrix.api }};google_apis;x86_64"
           yes | "$sdk/sdkmanager" "$image" emulator platform-tools >/dev/null
           echo no | "$sdk/avdmanager" create avd -n t -k "$image" --force >/dev/null
+          df -h / | tail -1; ls -l /dev/kvm; "$ANDROID_HOME/emulator/emulator" -list-avds; ls -d ~/.android/avd ~/.config/.android/avd 2>/dev/null || true
+          export ANDROID_AVD_HOME="$(dirname "$(find ~ -maxdepth 5 -name t.avd -type d 2>/dev/null | head -1)")"; echo "avd home $ANDROID_AVD_HOME"
           nohup "$ANDROID_HOME/emulator/emulator" -avd t -no-window -no-audio -no-boot-anim -no-snapshot \
-            -gpu swiftshader_indirect -memory 3072 -skin ${{ matrix.size }} > emulator.log 2>&1 &
-          timeout 400 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'
+            -gpu swiftshader_indirect -memory 3072 -partition-size 3000 > emulator.log 2>&1 &
+          for i in $(seq 1 130); do [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && break; sleep 2; done
+          grep -vE '^$' emulator.log | tail -25; adb devices
+          [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ]
           adb shell wm size ${{ matrix.size }}; adb shell wm density ${{ matrix.density }}
           adb shell settings put global window_animation_scale 0
           adb shell input keyevent 82
