@@ -48,7 +48,7 @@ typed() { sudo cat /tmp/typed.log 2>/dev/null | tr -d '\r'; }
 adb shell input tap $(adb shell wm size | tail -1 | grep -oE '[0-9]+x[0-9]+' | awk -Fx '{print int($1/2), int($2*0.55)}'); sleep 1
 # Keys as a real keyboard sends them.
 adb shell input text 'echo%skeys-ok'; adb shell input keyevent 66; sleep 2
-typed | grep -q '^keys-ok' && echo "PASS hardware-style typing" || { echo "FAIL hardware-style typing"; missing=1; }
+[ "$(typed | grep -o 'keys-ok' | wc -l)" -ge 2 ] && echo "PASS hardware-style typing" || { echo "FAIL hardware-style typing"; missing=1; }
 adb shell dumpsys input_method | grep -q 'mInputShown=true' && { echo 'FAIL the on-screen keyboard opened by itself'; missing=1; } || echo 'PASS the on-screen keyboard stayed closed'
 
 # Touch: slide the pointer, two quick taps, then the on-screen keyboard and its key row.
