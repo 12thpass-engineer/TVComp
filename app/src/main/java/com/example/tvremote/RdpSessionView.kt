@@ -737,7 +737,8 @@ class RdpSessionView @JvmOverloads constructor(
                 RdpKeyMapper.virtualKey(KeyEvent.KEYCODE_ALT_LEFT, false, DeviceRole.KEYBOARD),
                 RdpKeyMapper.virtualKey(arrow, false, DeviceRole.KEYBOARD),
             )
-        }        return true
+        }
+        return true
     }
 
     override fun onGenericMotionEvent(event: MotionEvent): Boolean {
