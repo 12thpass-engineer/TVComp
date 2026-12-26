@@ -21,7 +21,7 @@ jobs:
         include:
           - { name: phone, api: 35, size: 1260x2800, density: 480 }
           - { name: tablet, api: 34, size: 2560x1600, density: 320 }
-          - { name: old-phone, api: 28, size: 720x1280, density: 320 }
+          - { name: old-phone, api: 30, size: 720x1280, density: 320 }
     steps:
       - uses: actions/checkout@v7
         with:
@@ -31,6 +31,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         # A build may be replacing the file at this moment.
         run: for i in 1 2 3 4 5 6; do gh release download builds -p TVComp-Mobile-to-sign.apk && break; sleep 20; done; test -f TVComp-Mobile-to-sign.apk
+      - name: Start a throwaway remote computer
+        run: |
+          sudo apt-get update -q >/dev/null; sudo apt-get install -y -q xrdp xorgxrdp xterm openbox >/dev/null 2>&1
+          pass=$(openssl rand -hex 6); echo "::add-mask::$pass"; echo "RDP_PASS=$pass" >> "$GITHUB_ENV"
+          sudo useradd -m -s /bin/bash tester; echo "tester:$pass" | sudo chpasswd
+          printf 'openbox &\nexec xterm -maximized -fa Monospace -fs 14 -l -lf /tmp/typed.log\n' | sudo tee /home/tester/.xsession >/dev/null
+          sudo chown tester /home/tester/.xsession; sudo adduser xrdp ssl-cert >/dev/null
+          sudo systemctl restart xrdp xrdp-sesman; sleep 2; ss -ltn | grep 3389
       - name: Start a virtual device
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules >/dev/null
@@ -49,6 +57,7 @@ jobs:
           [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ]
           adb shell wm size ${{ matrix.size }}; adb shell wm density ${{ matrix.density }}
           adb shell settings put global window_animation_scale 0
+          adb shell settings put secure immersive_mode_confirmations confirmed
           adb shell input keyevent 82
       - name: Check the app
         run: bash scripts/device-check.sh ${{ matrix.name }}

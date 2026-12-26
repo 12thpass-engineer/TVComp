@@ -176,6 +176,7 @@ internal fun TvButton(
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Ellipsis,
+            textAlign = if (FormFactor.isTv) null else androidx.compose.ui.text.style.TextAlign.Center,
             modifier = Modifier.padding(
                 horizontal = if (compact) 14.dp else 18.dp,
                 vertical = if (compact) 8.dp else 11.dp,

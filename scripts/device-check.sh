@@ -35,15 +35,33 @@ tap 'Add computer'; sleep 1; shot 05-wizard
 adb shell input text TestPC; tap Next; sleep 1; shot 06-address
 adb shell input text 10.0.2.2; tap Next
 adb shell input text tester; tap Next
-adb shell input text made-up; sleep 1; shot 07-password; tap Connect
+adb shell input text "$RDP_PASS"; sleep 1; shot 07-password; tap Connect
 sleep 1; shot 08-home-with-computer
-adb shell input keyevent 111 >/dev/null; tap TestPC; sleep 5; shot 09-connecting
-adb logcat -d | grep -iE 'UnsatisfiedLink|dlopen|winpr.*Setting up|freerdp' | head -8
-adb shell input keyevent 4; sleep 2
+tap TestPC; sleep 6; shot 09-identity
+tap 'Always trust'; sleep 12; shot 10-session
+typed() { sudo cat /tmp/typed.log 2>/dev/null | tr -d '\r'; }
+
+# Keys as a real keyboard sends them.
+adb shell input text 'echo%skeys-ok'; adb shell input keyevent 66; sleep 2
+typed | grep -q '^keys-ok' && echo "PASS hardware-style typing" || { echo "FAIL hardware-style typing"; missing=1; }
+
+# Touch: slide the pointer, two quick taps, then the on-screen keyboard and its key row.
+w=$(adb shell wm size | tail -1 | grep -oE '[0-9]+x[0-9]+' | cut -dx -f1); h=$(adb shell wm size | tail -1 | grep -oE '[0-9]+x[0-9]+' | cut -dx -f2)
+adb shell input swipe $((w/3)) $((h/2)) $((w/2)) $((h/2+120)) 400; sleep 1; shot 11-pointer-moved
+tap Keyboard; sleep 2; shot 12-keyboard
+if [ "$name" = phone ]; then
+  # l, s, Enter on the on-screen keyboard; then Ctrl from the key row with l to clear the screen.
+  adb shell input tap 1012 1332; sleep 1; adb shell input tap 294 1332; sleep 1; shot 13-typed-on-screen
+  adb shell input tap 1160 1332; sleep 2
+  typed | grep -qE '\$ ls' && echo "PASS on-screen typing" || { echo "FAIL on-screen typing"; missing=1; }
+  tap Ctrl; shot 14-ctrl-held; adb shell input tap 1012 1332; sleep 2; shot 15-ctrl-l-cleared
+fi
+tap 'Hide keyboard'; tap Menu; sleep 1; shot 16-menu; tap Resume
+adb shell input keyevent 4; sleep 2; shot 17-back-opens-menu; tap Resume
 
 if [ "$name" = phone ]; then
   adb shell settings put system accelerometer_rotation 0; adb shell settings put system user_rotation 1
-  sleep 3; shot 10-rotated; adb shell settings put system user_rotation 0; sleep 2
+  sleep 4; shot 18-rotated; adb shell settings put system user_rotation 0; sleep 3
 fi
 if [ "$name" != old-phone ]; then
   # A second screen, the way DeX-style desktop modes show apps on a monitor.
@@ -57,8 +75,10 @@ if [ "$name" != old-phone ]; then
   adb shell am start -W --display "$second" -n $main | grep -E 'Status|Error'
   sleep 4
   adb shell input -d "$second" text 4826; sleep 3
-  adb exec-out screencap -p -d "$(adb shell dumpsys SurfaceFlinger --display-id | grep -oE '^Display [0-9]+' | tail -1 | cut -d' ' -f2)" > shots/11-second-screen.png 2>/dev/null
-  shot 12-main-while-second
+  adb exec-out screencap -p -d "$(adb shell dumpsys SurfaceFlinger --display-id | grep -oE '^Display [0-9]+' | tail -1 | cut -d' ' -f2)" > shots/19-second-screen.png 2>/dev/null
+  # Connect inside the free window on the second screen.
+  adb shell input -d "$second" tap 430 372; sleep 14; shot 20-second-screen-session
+  adb logcat -d | grep -iE 'freerdp.*(ERR|fail)' | tail -5
   adb shell dumpsys activity activities | grep -E "Display #|ResumedActivity" | head -8
 fi
 
