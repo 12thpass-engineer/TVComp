@@ -59,4 +59,14 @@ class SessionSafetyTest {
         assertTrue(text.contains("Network Level Authentication"))
         assertEquals("Other problem", RdpErrorText.explain("Other problem"))
     }
+
+    @Test
+    fun savedPasswordNeverFollowsAChangedComputerOrAccount() {
+        val pc = Profile("1", "PC", "10.0.0.5", 3389, ".\\me", true)
+        assertTrue(SavedPassword.stillApplies(pc, "10.0.0.5", 3389, ".\\ME"))
+        assertFalse(SavedPassword.stillApplies(pc, "10.0.0.66", 3389, ".\\me"))
+        assertFalse(SavedPassword.stillApplies(pc, "10.0.0.5", 3390, ".\\me"))
+        assertFalse(SavedPassword.stillApplies(pc, "10.0.0.5", 3389, "other"))
+        assertFalse(SavedPassword.stillApplies(null, "10.0.0.5", 3389, ".\\me"))
+    }
 }

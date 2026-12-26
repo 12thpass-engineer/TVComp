@@ -932,6 +932,13 @@ internal fun AddEditComputerWizard(
         }
     }
 
+    // A saved password belongs to one computer and account. Editing either must not carry it over,
+    // or anyone at the TV could point it at their own machine and receive it.
+    fun keepsSavedPassword(): Boolean {
+        val parsed = awParseAddress(address) ?: return false
+        return SavedPassword.stillApplies(initial, parsed.host, parsed.port, awStoredUsername(userText, localAccount))
+    }
+
     fun validateStep(n: Int): String? = when (n) {
         0 -> if (name.isBlank()) "Give it a name first. Try Study PC." else null
         1 -> when {
@@ -940,8 +947,12 @@ internal fun AddEditComputerWizard(
             else -> null
         }
         2 -> if (userText.isBlank()) "Type the username you use on that computer." else null
-        else -> if (password.isEmpty() && !(savePassword && initial?.saved == true)) {
-            "Type the password for that computer."
+        else -> if (password.isEmpty() && !(savePassword && keepsSavedPassword())) {
+            if (initial?.saved == true && savePassword) {
+                "The address or username changed. Type the password again."
+            } else {
+                "Type the password for that computer."
+            }
         } else {
             null
         }

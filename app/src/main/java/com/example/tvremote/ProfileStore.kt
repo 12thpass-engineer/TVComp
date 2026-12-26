@@ -52,3 +52,11 @@ object CredentialVault {
     }
     @Synchronized fun remove(id:String) { appContext?.getSharedPreferences(PREF,Context.MODE_PRIVATE)?.edit()?.remove(id)?.apply() }
 }
+
+
+/** Decides whether an edited computer may keep the password saved for it. */
+internal object SavedPassword {
+    fun stillApplies(before: Profile?, host: String, port: Int, username: String): Boolean =
+        before != null && before.saved && before.host.equals(host, ignoreCase = true) &&
+            before.port == port && before.username.equals(username, ignoreCase = true)
+}
