@@ -136,7 +136,8 @@ class MainActivity : ComponentActivity() {
         leftAtMs = SystemClock.elapsedRealtime()
         if (KeyboardCaptureService.isAwaitingSystemEnable(this)) return
         // On a phone people hop between apps, so a short trip away keeps the session.
-        if (FormFactor.isTv) lock() else lockLater.postDelayed(lockTask, 120_000L)    }
+        if (FormFactor.isTv) lock() else lockLater.postDelayed(lockTask, 120_000L)
+    }
 
     private val lockLater = Handler(Looper.getMainLooper())
     private val lockTask = Runnable { lock() }
@@ -218,7 +219,8 @@ class MainActivity : ComponentActivity() {
                 androidx.activity.SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
                 androidx.activity.SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             )
-        }        window.callback?.let { baseCallback ->
+        }
+        window.callback?.let { baseCallback ->
             window.callback = SessionWindowCallback(baseCallback)
         }
         setContent {
