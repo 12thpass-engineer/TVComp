@@ -230,6 +230,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleWindowKeyEvent(event: KeyEvent): Boolean {
+        if (RdpSessionView.active?.handleMouseSideButton(event) == true) return true
         val role = DeviceClassifier.classifyEventDevice(this, event.device)
         val allowHomeAsWin = KeyboardCaptureService.allowHomeAsWin(this)
         when (SessionInputRouter.global.routeFromActivity(RouterKeyInput.from(event), role, allowHomeAsWin)) {

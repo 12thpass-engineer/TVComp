@@ -80,6 +80,16 @@ jobs:
           # Every library needed must be bundled or part of Android.
           for f in out/*.so; do "$nm/llvm-readelf" -d "$f" | sed -n "s/.*NEEDED.*\[\(.*\)\]/\1/p"; done | sort -u | while read -r n; do
             [ -f "out/$n" ] || echo "system library: $n"; done
+      - name: Throwaway key for test apps
+        # Not the real key. Kept so that a new test app can update the previous one.
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download builds -p test-only.keystore || {
+            keytool -genkeypair -keystore test-only.keystore -storepass android -keypass android -alias test -keyalg RSA -keysize 2048 -validity 9000 -dname "CN=TVComp test only"
+            gh release upload builds test-only.keystore; }
+          { echo "TVCOMP_KEYSTORE=$PWD/test-only.keystore"; echo TVCOMP_KEYSTORE_PASSWORD=android; echo TVCOMP_KEY_ALIAS=test; echo TVCOMP_KEY_PASSWORD=android; } >> "$GITHUB_ENV"
       - name: App with this engine
         run: |
           rm app/src/main/jniLibs/armeabi-v7a/*.so && cp out/*.so app/src/main/jniLibs/armeabi-v7a/

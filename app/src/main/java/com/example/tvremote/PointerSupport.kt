@@ -21,9 +21,9 @@ internal data class PointerTraits(
 internal enum class PointerVerdict { MOUSE, REMOTE, NO_POINTER, UNSURE }
 
 /**
- * USB / Bluetooth vendor ids of companies that make keyboards and mice. This is evidence, not a
- * driver: it only stops TVComp from mistaking their devices for a TV remote. Chip makers whose parts
- * also end up in pointer remotes (Telink, Nordic) are left out on purpose.
+ * Names of common keyboard and mouse makers. Other brands are NOT locked out: every external mouse or
+ * keyboard is accepted. The list only names a silent USB receiver in the setup dialog, and helps when
+ * a TV wrongly reports such a device as built in.
  */
 internal object PeripheralVendors {
     private val NAMES = mapOf(
@@ -82,6 +82,50 @@ internal object VirtualPointer {
 
     fun confirm() {
         confirmed = true
+    }
+}
+
+/**
+ * Turns Android mouse events into Remote Desktop button events. Android reports one press twice (as a
+ * touch and as a button event) and calls every button a "touch", so only real changes are sent.
+ */
+internal class MouseButtons {
+    private var down = 0
+
+    /** Flags to send for a mouse event. A click without button details counts as the main button. */
+    fun update(buttonState: Int, touching: Boolean): List<Int> {
+        var wanted = buttonState and (MotionEvent.BUTTON_PRIMARY or MotionEvent.BUTTON_SECONDARY or MotionEvent.BUTTON_TERTIARY)
+        if (touching && buttonState == 0) wanted = MotionEvent.BUTTON_PRIMARY
+        val changes = BUTTONS.filter { (button, _) -> (wanted xor down) and button != 0 }
+            .map { (button, flag) -> if (wanted and button != 0) flag or PRESSED else flag }
+        down = wanted
+        return changes
+    }
+
+    fun releaseAll(): List<Int> = update(0, touching = false)
+
+    companion object {
+        private const val PRESSED = 0x8000
+        private val BUTTONS = listOf(
+            MotionEvent.BUTTON_PRIMARY to 0x1000,
+            MotionEvent.BUTTON_SECONDARY to 0x2000,
+            MotionEvent.BUTTON_TERTIARY to 0x4000,
+        )
+    }
+}
+
+/** Turns wheel movement into Remote Desktop wheel steps, keeping the fractions smooth wheels send. */
+internal class WheelSteps(private val baseFlag: Int) {
+    private var rest = 0f
+
+    /** Flags to send, or null while less than one unit has built up. One full notch is 120 units. */
+    fun add(notches: Float): Int? {
+        if (rest * notches < 0) rest = 0f
+        rest += notches * 120f
+        val units = rest.toInt().coerceIn(-255, 255)
+        if (units == 0) return null
+        rest = (rest - units).coerceIn(-255f, 255f)
+        return baseFlag or (units and 0x1FF)
     }
 }
 

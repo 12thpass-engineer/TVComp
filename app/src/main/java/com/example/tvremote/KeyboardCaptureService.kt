@@ -12,6 +12,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
+import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.ViewConfiguration
 import android.view.accessibility.AccessibilityEvent
@@ -121,6 +122,8 @@ class KeyboardCaptureService : AccessibilityService() {
         if (event.action != KeyEvent.ACTION_DOWN && event.action != KeyEvent.ACTION_UP) {
             return false
         }
+        // Side buttons of a mouse look like Back/Forward keys; the session screen handles those.
+        if (event.isFromSource(InputDevice.SOURCE_MOUSE)) return false
         val prefEnabled = enabled(this)
         val mode = captureMode(this)
         val role = DeviceClassifier.classifyEventDevice(this, event.device)

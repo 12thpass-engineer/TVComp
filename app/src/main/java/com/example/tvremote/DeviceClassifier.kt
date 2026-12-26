@@ -89,9 +89,9 @@ object DeviceClassifier {
         if (override == DeviceRoleOverride.REMOTE) return DeviceRole.REMOTE
 
         val lowerName = device.name.lowercase()
-        // A full QWERTY board from a keyboard/mouse maker is a keyboard, even when its receiver
-        // merges media keys and arrows into one node (Logitech Unifying/Bolt, K400 and similar).
-        if (PeripheralVendors.isKnown(device.vendorId) && device.hasQwertyKeys &&
+        // A plugged-in or paired full QWERTY board is a keyboard whoever made it, even when its
+        // receiver merges media keys and arrows into one node.
+        if ((device.isExternal || PeripheralVendors.isKnown(device.vendorId)) && device.hasQwertyKeys &&
             hasSource(device.sources, InputDevice.SOURCE_KEYBOARD) && !hasHardRemoteName(lowerName)
         ) {
             return DeviceRole.KEYBOARD
@@ -331,25 +331,20 @@ object DeviceClassifier {
         // Remote-only evidence always wins, whoever made the device.
         if (t.hasMicrophone || hasHardRemoteName(lowerName)) return PointerVerdict.REMOTE
 
-        // Mouse makers' receivers often merge media keys into the mouse node. That adds a D-pad
-        // source or a "Consumer Control" name, which must not turn a real mouse into a remote.
-        if (PeripheralVendors.isKnown(t.vendorId)) return PointerVerdict.MOUSE
-
-        if (hasStrongRemoteName(lowerName)) return PointerVerdict.REMOTE
-        // Brand names only reject internal nodes and nodes from vendors that ship TV remotes; a
-        // genuine external mouse may carry them too (for example "Amazon Basics Mouse").
-        val vendorHint = t.vendorId in REMOTE_VENDOR_IDS
-        if (hasBrandRemoteName(lowerName) && (vendorHint || !t.isExternal)) return PointerVerdict.REMOTE
-
-        // Real USB/2.4G mice often declare NO motion ranges (confirmed on the owner's TV), so axes
-        // are only asked of internal nodes.
-        if (!t.hasAxes && !t.isExternal) return PointerVerdict.UNSURE
-        // Pointer plus arrow keys is either a keyboard with a touchpad or a pointer remote. Only a
-        // full external QWERTY board is accepted without asking the user.
-        if (hasSource(t.sources, InputDevice.SOURCE_DPAD) && !(t.isExternal && t.hasQwertyKeys)) {
-            return PointerVerdict.UNSURE
+        val hasArrows = hasSource(t.sources, InputDevice.SOURCE_DPAD)
+        // Companies that ship TV remotes: a pointer with arrow keys, or their brand name, is a remote.
+        if (t.vendorId in REMOTE_VENDOR_IDS && (hasArrows || hasBrandRemoteName(lowerName))) {
+            return PointerVerdict.REMOTE
         }
-        return PointerVerdict.MOUSE
+
+        // Any brand: a pointer the user plugged in or paired is a mouse. Receivers often merge media
+        // keys into the mouse node, which adds arrow keys or a "Consumer Control" name, and real mice
+        // often declare no motion ranges, so none of that counts against it.
+        if (t.isExternal || PeripheralVendors.isKnown(t.vendorId)) return PointerVerdict.MOUSE
+
+        // Built into the TV, or a Bluetooth device the TV calls internal: be careful.
+        if (hasStrongRemoteName(lowerName) || hasBrandRemoteName(lowerName)) return PointerVerdict.REMOTE
+        return if (!t.hasAxes || hasArrows) PointerVerdict.UNSURE else PointerVerdict.MOUSE
     }
 
     /** Pointer devices the rules were not sure about, offered to the user in the setup dialog. */

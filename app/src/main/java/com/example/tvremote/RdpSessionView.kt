@@ -708,6 +708,38 @@ class RdpSessionView @JvmOverloads constructor(
         return allowed
     }
 
+    private val mouseButtons = MouseButtons()
+    private val verticalWheel = WheelSteps(0x0200)
+    private val horizontalWheel = WheelSteps(0x0400)
+
+    private fun syncButtons(event: MotionEvent, touching: Boolean): Boolean {
+        val changes = mouseButtons.update(event.buttonState, touching)
+        if (changes.isEmpty()) return cursor(event, 0x0800)
+        changes.forEach { cursor(event, it) }
+        return true
+    }
+
+    /**
+     * Side buttons of a mouse arrive as Back/Forward keys. They go to the computer as Alt+Left
+     * and Alt+Right, which browsers and File Explorer understand; they must not end the session like Back on a TV remote does.
+     */
+    fun handleMouseSideButton(event: KeyEvent): Boolean {
+        val arrow = when (event.keyCode) {
+            KeyEvent.KEYCODE_BACK -> KeyEvent.KEYCODE_DPAD_LEFT
+            KeyEvent.KEYCODE_FORWARD -> KeyEvent.KEYCODE_DPAD_RIGHT
+            else -> return false
+        }
+        if ((event.source and InputDevice.SOURCE_MOUSE) != InputDevice.SOURCE_MOUSE) return false
+        if (!canCaptureKeyboard()) return false
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+            sendChord(
+                "MOUSE_SIDE",
+                RdpKeyMapper.virtualKey(KeyEvent.KEYCODE_ALT_LEFT, false, DeviceRole.KEYBOARD),
+                RdpKeyMapper.virtualKey(arrow, false, DeviceRole.KEYBOARD),
+            )
+        }        return true
+    }
+
     override fun onGenericMotionEvent(event: MotionEvent): Boolean {
         if (!isPointerSourceAllowed(event)) return false
         return when (event.actionMasked) {
@@ -716,18 +748,11 @@ class RdpSessionView @JvmOverloads constructor(
             -> cursor(event, 0x0800)
             MotionEvent.ACTION_BUTTON_PRESS,
             MotionEvent.ACTION_BUTTON_RELEASE,
-            -> {
-                val button = when (event.actionButton) {
-                    MotionEvent.BUTTON_SECONDARY -> 0x2000
-                    MotionEvent.BUTTON_TERTIARY -> 0x4000
-                    else -> 0x1000
-                }
-                val pressBit = if (event.actionMasked == MotionEvent.ACTION_BUTTON_PRESS) 0x8000 else 0
-                cursor(event, button or pressBit)
-            }
+            -> syncButtons(event, touching = false)
             MotionEvent.ACTION_SCROLL -> {
-                val v = event.getAxisValue(MotionEvent.AXIS_VSCROLL)
-                cursor(event, 0x0200 or if (v < 0) 0x0100 or 120 else 120)
+                verticalWheel.add(event.getAxisValue(MotionEvent.AXIS_VSCROLL))?.let { cursor(event, it) }
+                horizontalWheel.add(event.getAxisValue(MotionEvent.AXIS_HSCROLL))?.let { cursor(event, it) }
+                true
             }
             else -> super.onGenericMotionEvent(event)
         }
@@ -738,12 +763,13 @@ class RdpSessionView @JvmOverloads constructor(
         if (event.actionMasked == MotionEvent.ACTION_UP) {
             performClick()
         }
-        val flags = when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN -> 0x9000
-            MotionEvent.ACTION_UP -> 0x1000
-            else -> 0x0800
+        return when (event.actionMasked) {
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                mouseButtons.releaseAll().forEach { cursor(event, it) }
+                true
+            }
+            else -> syncButtons(event, touching = true)
         }
-        return cursor(event, flags)
     }
 
     override fun performClick(): Boolean {
