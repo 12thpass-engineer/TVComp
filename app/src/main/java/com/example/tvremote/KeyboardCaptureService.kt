@@ -344,7 +344,7 @@ class KeyboardCaptureService : AccessibilityService() {
             AlertDialog.Builder(context)
                 .setTitle("Open Accessibility on your TV")
                 .setMessage(
-                    "Your TV did not open Accessibility settings directly. Use your TV remote to go to TV Settings → Accessibility → TVComp keyboard capture and turn it On.",
+                    "Your TV did not open Accessibility settings directly. Use your TV remote to go to ${FormFactor.word} Settings → Accessibility → TVComp keyboard capture and turn it On.",
                 )
                 .setPositiveButton("OK", null)
                 .show()
@@ -360,7 +360,7 @@ class KeyboardCaptureService : AccessibilityService() {
             val rmtCount = devices.count { it.role == DeviceRole.REMOTE }
 
             val modeText = when {
-                !sysOn -> "Waiting for TV Accessibility"
+                !sysOn -> "Waiting for ${FormFactor.word} Accessibility"
                 mode == CaptureMode.FULL_SESSION -> "Full session capture"
                 mode == CaptureMode.NARROW_META_ONLY -> "Win & system keys only"
                 mode == CaptureMode.OBSERVATION_ONLY -> "Observe only (no consume)"
@@ -371,7 +371,7 @@ class KeyboardCaptureService : AccessibilityService() {
                 .setTitle("Keyboard capture & input")
                 .setMessage(
                     "Status: App = $modeText\n" +
-                        "TV Accessibility service = ${if (sysOn) "Enabled" else "Off"}\n" +
+                        "${FormFactor.word} Accessibility service = ${if (sysOn) "Enabled" else "Off"}\n" +
                         "Detected: $kbdCount keyboard(s), $rmtCount remote(s)\n\n" +
                         "TVComp needs the Accessibility service so physical Win/Start and OS-intercepted keys reach your computer during an active desktop session. " +
                         "Key contents are never recorded or stored.",

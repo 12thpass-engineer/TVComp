@@ -5,7 +5,6 @@
         <intent><action android:name="android.settings.ACCESSIBILITY_TV_OEM_LINK" /></intent>
         <intent><action android:name="android.settings.SETTINGS" /></intent>
     </queries>
-    <uses-feature android:name="android.software.leanback" android:required="true" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
     <uses-feature android:name="android.hardware.usb.host" android:required="false" />
     <uses-permission android:name="android.permission.INTERNET" />
@@ -35,12 +34,6 @@
             android:name=".MainActivity"
             android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|smallestScreenSize|screenLayout|touchscreen|uiMode|density"
             android:exported="true"
-            android:windowSoftInputMode="adjustResize"
-            android:screenOrientation="landscape">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
-            </intent-filter>
-        </activity>
+            android:windowSoftInputMode="adjustResize" />
     </application>
 </manifest>

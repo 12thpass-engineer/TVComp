@@ -586,19 +586,19 @@ internal fun WelcomeOnboardingScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Text(
-                        "Allow Special Computer Keys in TV Settings?",
+                        "Allow Special Computer Keys in ${FormFactor.word} Settings?",
                         color = TvWhite,
                         fontSize = 22.sp,
                         fontWeight = FontWeight.Bold,
                     )
                     Text(
-                        "When you open TV Settings, find \"TVComp keyboard capture\" and turn it ON, then press Back to return here.",
+                        "When you open ${FormFactor.word} Settings, find \"TVComp keyboard capture\" and turn it ON, then press Back to return here.",
                         color = TvWhite,
                         fontSize = 15.sp,
                         lineHeight = 22.sp,
                     )
                     Text(
-                        "Privacy promise: TVComp uses TV Accessibility only to pass hardware keyboard keys to your computer while a session is on screen. It never reads your screen or saves typing/passwords.",
+                        "Privacy promise: TVComp uses ${FormFactor.word} Accessibility only to pass hardware keyboard keys to your computer while a session is on screen. It never reads your screen or saves typing/passwords.",
                         color = TvBlue,
                         fontSize = 14.sp,
                         lineHeight = 20.sp,
@@ -610,7 +610,7 @@ internal fun WelcomeOnboardingScreen(
                         TvButton("Cancel", { showSpecialKeysDisclosure = false })
                         Spacer(Modifier.width(12.dp))
                         TvButton(
-                            "Open TV Settings →",
+                            "Open ${FormFactor.word} Settings →",
                             {
                                 showSpecialKeysDisclosure = false
                                 KeyboardCaptureService.setAwaitingSystemEnable(context, true)
@@ -673,7 +673,7 @@ private fun WgPageText(page: Int, bothReady: Boolean, gear: Pair<Boolean, Boolea
         2 -> {
             if (bothReady) {
                 WgTitle(wgHighlighted("Keyboard and mouse found.", "found."))
-                WgBody("You are ready to use a computer from this TV.")
+                WgBody("You are ready to use a computer from this ${FormFactor.word}.")
             } else {
                 WgTitle(wgHighlighted("You need a keyboard and a mouse.", "and"))
                 WgBody("USB or Bluetooth both work. The TV remote cannot replace them.")
@@ -1688,7 +1688,7 @@ private fun WelcomeStepGoalAndNeeds(
                 )
                 ChecklistNeedRow(
                     stepNumber = "3",
-                    title = "Private & encrypted on this TV",
+                    title = "Private & encrypted on this ${FormFactor.word}",
                     subtitle = "Direct local connection only. Saved logins stay encrypted with Android Keystore AES-GCM.",
                     highlighted = false,
                 )
@@ -1888,7 +1888,7 @@ private fun WelcomeStepPermissions(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(
-                            "TV Accessibility is already allowed. Enable it for TVComp below, or skip to use basic typing.",
+                            "${FormFactor.word} Accessibility is already allowed. Enable it for TVComp below, or skip to use basic typing.",
                             color = TvWhite,
                             fontSize = 13.sp,
                             lineHeight = 18.sp,
@@ -1904,7 +1904,7 @@ private fun WelcomeStepPermissions(
                                 .padding(10.dp),
                         ) {
                             Text(
-                                "Still OFF in TV Settings. You can try 'Allow in TV Settings' again or choose 'Skip for now' — basic typing still works.",
+                                "Still OFF in ${FormFactor.word} Settings. You can try 'Allow in ${FormFactor.word} Settings' again or choose 'Skip for now' — basic typing still works.",
                                 color = TvAmber,
                                 fontSize = 12.sp,
                                 lineHeight = 16.sp,
@@ -1914,7 +1914,7 @@ private fun WelcomeStepPermissions(
                     AnimatedTvSettingsPreviewCard(
                         modifier = Modifier.fillMaxWidth().height(if (spec.compactHeight) 78.dp else 92.dp),
                     )
-                    Text("If you choose to allow it in TV Settings:", color = TvWhite, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    Text("If you choose to allow it in ${FormFactor.word} Settings:", color = TvWhite, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                     Text("1. Find \"TVComp keyboard capture\"", color = TvMuted, fontSize = 12.sp)
                     Text("2. Turn the switch ON, then press Back", color = TvMuted, fontSize = 12.sp)
                 }
@@ -2225,21 +2225,24 @@ internal fun KeyboardSettingsScreen(
                         fontSize = 13.5.sp,
                     )
                 }
-                TvButton("Replay Guide", onReplayWelcome, compact = spec.compact)
-                Spacer(Modifier.width(10.dp))
+                if (FormFactor.isTv) {
+                    TvButton("Replay Guide", onReplayWelcome, compact = spec.compact)
+                    Spacer(Modifier.width(10.dp))
+                }
                 TvButton("Done", onBack, primary = true, compact = spec.compact)
             }
 
             Spacer(Modifier.height(10.dp))
 
-            Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-                Column(
-                    Modifier
-                        .weight(1.2f)
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
+            TwoPane(
+                modifier = Modifier.weight(1f),
+                gap = 24.dp,
+                firstWeight = 1.2f,
+                secondWeight = 0.88f,
+                spacing = 10.dp,
+                firstPadding = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                secondPadding = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                first = {
                     Text(
                         "KEYS",
                         color = TvBlue,
@@ -2272,16 +2275,8 @@ internal fun KeyboardSettingsScreen(
                             localTick++
                         },
                     )
-                }
-
-                Column(
-                    Modifier
-                        .weight(0.88f)
-                        .fillMaxHeight()
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
+                },
+                second = {
                     Text(
                         "CONNECTED GEAR (TAP IF WRONG TYPE)",
                         color = TvBlue,
@@ -2382,8 +2377,8 @@ internal fun KeyboardSettingsScreen(
                             )
                         }
                     }
-                }
-            }
+                },
+            )
         }
 
         if (showEnableDisclosureCard) {
@@ -2405,19 +2400,19 @@ internal fun KeyboardSettingsScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Text(
-                        "Allow Special Computer Keys in TV Settings?",
+                        "Allow Special Computer Keys in ${FormFactor.word} Settings?",
                         color = TvWhite,
                         fontSize = 22.sp,
                         fontWeight = FontWeight.Bold,
                     )
                     Text(
-                        "When you open TV Settings, find \"TVComp keyboard capture\" and turn it ON, then press Back to return here.",
+                        "When you open ${FormFactor.word} Settings, find \"TVComp keyboard capture\" and turn it ON, then press Back to return here.",
                         color = TvWhite,
                         fontSize = 15.sp,
                         lineHeight = 22.sp,
                     )
                     Text(
-                        "Privacy promise: TVComp uses TV Accessibility only to pass hardware keyboard keys to your computer while a session is on screen. It never reads your screen or saves typing/passwords.",
+                        "Privacy promise: TVComp uses ${FormFactor.word} Accessibility only to pass hardware keyboard keys to your computer while a session is on screen. It never reads your screen or saves typing/passwords.",
                         color = TvBlue,
                         fontSize = 13.sp,
                         lineHeight = 19.sp,
@@ -2429,7 +2424,7 @@ internal fun KeyboardSettingsScreen(
                         TvButton("Cancel", { showEnableDisclosureCard = false })
                         Spacer(Modifier.width(12.dp))
                         TvButton(
-                            "Open TV Settings →",
+                            "Open ${FormFactor.word} Settings →",
                             {
                                 showEnableDisclosureCard = false
                                 KeyboardCaptureService.setAwaitingSystemEnable(context, true)

@@ -199,6 +199,7 @@ object DeviceClassifier {
         hasSource(descriptor.sources, InputDevice.SOURCE_MOUSE)
 
     fun hasReadyKeyboardAndMouse(context: Context): Pair<Boolean, Boolean> {
+        if (!FormFactor.isTv) return FormFactor.externalKeyboardAndMouse()
         val rawDevices = InputDevice.getDeviceIds().toList()
             .mapNotNull { InputDevice.getDevice(it) }
             .filterNot { it.isVirtual }

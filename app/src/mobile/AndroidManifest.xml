@@ -1,0 +1,36 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <supports-screens
+        android:largeScreens="true"
+        android:normalScreens="true"
+        android:resizeable="true"
+        android:smallScreens="true"
+        android:xlargeScreens="true" />
+    <application
+        android:icon="@mipmap/ic_launcher"
+        android:resizeableActivity="true"
+        tools:replace="android:icon">
+        <!-- Samsung DeX: keep the session when the window moves between the phone and the monitor. -->
+        <meta-data
+            android:name="com.samsung.android.keepalive.density"
+            android:value="true" />
+        <activity
+            android:name="com.example.tvremote.MainActivity"
+            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|smallestScreenSize|screenLayout|touchscreen|uiMode|density|colorMode|fontScale|layoutDirection"
+            android:exported="true"
+            tools:replace="android:configChanges">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <layout
+                android:defaultHeight="720dp"
+                android:defaultWidth="1200dp"
+                android:gravity="center"
+                android:minHeight="320dp"
+                android:minWidth="360dp" />
+        </activity>
+    </application>
+</manifest>

@@ -18,13 +18,17 @@ jobs:
       matrix:
         include:
           - name: tests
-            run: ./gradlew testDebugUnitTest
+            run: ./gradlew testTvDebugUnitTest testMobileDebugUnitTest
           - name: lint
-            run: ./gradlew lintRelease
+            run: ./gradlew lintTvRelease lintMobileRelease
           - name: app
-            run: ./gradlew assembleRelease
-          - name: test-app
-            run: ./gradlew assembleRelease -PtestBuild
+            flavor: tv
+            file: TVComp-to-sign.apk
+            run: ./gradlew assembleTvRelease
+          - name: mobile-app
+            flavor: mobile
+            file: TVComp-Mobile-to-sign.apk
+            run: ./gradlew assembleMobileRelease
     name: ${{ matrix.name }}
     steps:
       - uses: actions/checkout@v7
@@ -36,16 +40,6 @@ jobs:
           java-version: 17
           cache: gradle
       - run: chmod +x gradlew
-      - name: Throwaway key for test apps
-        # Not the real key. Kept so that a new test app can update the previous one.
-        if: matrix.name == 'test-app' && github.ref == 'refs/heads/main'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release download builds -p test-only.keystore || {
-            keytool -genkeypair -keystore test-only.keystore -storepass android -keypass android -alias test -keyalg RSA -keysize 2048 -validity 9000 -dname "CN=TVComp test only"
-            gh release upload builds test-only.keystore; }
-          { echo "TVCOMP_KEYSTORE=$PWD/test-only.keystore"; echo TVCOMP_KEYSTORE_PASSWORD=android; echo TVCOMP_KEY_ALIAS=test; echo TVCOMP_KEY_PASSWORD=android; } >> "$GITHUB_ENV"
       - run: ${{ matrix.run }}
       - name: Count tests
         if: matrix.name == 'tests' && always()
@@ -53,34 +47,26 @@ jobs:
           python3 - <<'PY'
           import glob, xml.etree.ElementTree as E
           t = f = 0
-          for p in glob.glob('app/build/test-results/testDebugUnitTest/*.xml'):
+          for p in glob.glob('app/build/test-results/*/*.xml'):
               r = E.parse(p).getroot(); t += int(r.get('tests')); f += int(r.get('failures')) + int(r.get('errors'))
               print(p.split('/')[-1], r.get('tests'), r.get('failures'))
           print(f'UNIT TESTS: {t} run, {f} failed')
           PY
       - name: Inspect the app
-        if: matrix.name == 'app' || matrix.name == 'test-app'
+        if: matrix.flavor
         run: |
-          apk=app/build/outputs/apk/release/app-release.apk
+          apk=app/build/outputs/apk/${{ matrix.flavor }}/release/app-${{ matrix.flavor }}-release.apk
           bt=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
-          "$bt/aapt2" dump badging "$apk" | grep -E "^package|application-label:|native-code|debuggable" || true
+          "$bt/aapt2" dump badging "$apk" | grep -E "^package|application-label:|native-code|debuggable|launchable|RECORD_AUDIO|uses-feature:" || true
           "$bt/apksigner" verify --print-certs "$apk" | head -3
           sha256sum "$apk"
       - name: Show lint findings
         if: matrix.name == 'lint' && always()
-        run: grep -E "(Error|Warning):" app/build/reports/lint-results-release.txt | sed -E 's/.*\[(.*)\]$/\1/' | sort | uniq -c | sort -rn; grep -E "Error:" app/build/reports/lint-results-release.txt || true
-      - name: Share the test app
-        # A release file, because the account's artifact storage is full.
-        if: matrix.name == 'test-app' && github.ref == 'refs/heads/main'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          cp app/build/outputs/apk/release/app-release.apk TVComp-Test.apk
-          gh release upload builds TVComp-Test.apk --clobber
+        run: grep -hE "(Error|Warning):" app/build/reports/lint-results-*Release.txt | sed -E 's/.*\[(.*)\]$/\1/' | sort | uniq -c | sort -rn; grep -hE "Error:" app/build/reports/lint-results-*Release.txt || true
       - name: Share the app for signing with the real key
-        if: matrix.name == 'app' && github.ref == 'refs/heads/main'
+        if: matrix.flavor && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp app/build/outputs/apk/release/app-release.apk TVComp-to-sign.apk
-          gh release upload builds TVComp-to-sign.apk --clobber
+          cp "app/build/outputs/apk/${{ matrix.flavor }}/release/app-${{ matrix.flavor }}-release.apk" "${{ matrix.file }}"
+          gh release upload builds "${{ matrix.file }}" --clobber

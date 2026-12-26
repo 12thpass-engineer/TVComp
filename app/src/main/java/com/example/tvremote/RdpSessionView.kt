@@ -19,6 +19,10 @@ import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
+import android.view.inputmethod.BaseInputConnection
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
+import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.Toast
 import com.freerdp.freerdpcore.services.LibFreeRDP
@@ -112,6 +116,9 @@ internal object RdpConnectionArgs {
         width: Int,
         height: Int,
         redirectAudioToTv: Boolean = true,
+        microphone: Boolean = false,
+        scalePercent: Int = 100,
+        liveResize: Boolean = false,
     ): Array<String> {
         val hostArg = if (host.contains(':')) "[$host]" else host
         val args = mutableListOf(
@@ -133,6 +140,9 @@ internal object RdpConnectionArgs {
             args += "/audio-mode:0"
             args += "/sound"
         }
+        if (microphone) args += "/microphone"
+        if (scalePercent != 100) args += "/scale-desktop:$scalePercent"
+        if (liveResize) args += "/dynamic-resolution"
         args += "/log-level:ERROR"
         return args.toTypedArray()
     }
@@ -272,6 +282,7 @@ class RdpSessionView @JvmOverloads constructor(
             active = this
             isFocusable = true
             isFocusableInTouchMode = true
+            keepScreenOn = !FormFactor.isTv
             addOnAttachStateChangeListener(object : OnAttachStateChangeListener {
                 override fun onViewAttachedToWindow(v: View) {
                     if (!closed) {
@@ -327,13 +338,31 @@ class RdpSessionView @JvmOverloads constructor(
                 val scale = minOf(1.0, 1920.0 / metrics.widthPixels, 1080.0 / metrics.heightPixels)
                 val w = (metrics.widthPixels * scale).toInt().coerceAtLeast(200)
                 val h = (metrics.heightPixels * scale).toInt().coerceAtLeast(200)
-                val args = RdpConnectionArgs.build(
-                    host = targetProfile.host,
-                    port = targetProfile.port,
-                    username = targetProfile.username,
-                    width = w,
-                    height = h,
-                )
+                val args = if (FormFactor.isTv) {
+                    RdpConnectionArgs.build(
+                        host = targetProfile.host,
+                        port = targetProfile.port,
+                        username = targetProfile.username,
+                        width = w,
+                        height = h,
+                    )
+                } else {
+                    val prefs = HandheldPrefs(context)
+                    val (hw, hh) = handheldRemoteSize()
+                    val mic = prefs.microphoneActive
+                    post { HandheldSession.microphoneOn = mic }
+                    RdpConnectionArgs.build(
+                        host = targetProfile.host,
+                        port = targetProfile.port,
+                        username = targetProfile.username,
+                        width = hw,
+                        height = hh,
+                        redirectAudioToTv = prefs.sound,
+                        microphone = mic,
+                        scalePercent = if (smallTouchScreen() && prefs.largeText) 150 else 100,
+                        liveResize = true,
+                    )
+                }
                 check(LibFreeRDP.freerdp_parse_arguments(newId, args)) { "RDP settings were rejected" }
                 check(!closed)
                 check(LibFreeRDP.freerdp_connect(newId)) { "Could not start connection" }
@@ -452,9 +481,14 @@ class RdpSessionView @JvmOverloads constructor(
                 // Re-sync in case window focus changed while connecting (see attach listener).
                 SessionInputRouter.global.setViewWindowFocus(generation, hasWindowFocus())
                 requestFocus()
+                requestWindowMatch()
                 Toast.makeText(
                     context,
-                    "Ctrl + Alt + Space opens session shortcuts",
+                    if (FormFactor.isTv || HandheldSession.desktop) {
+                        "Ctrl + Alt + Space opens session shortcuts"
+                    } else {
+                        "Tap Keyboard at the top to type"
+                    },
                     Toast.LENGTH_LONG,
                 ).show()
             }
@@ -516,7 +550,7 @@ class RdpSessionView @JvmOverloads constructor(
             val next = try {
                 Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
             } catch (_: OutOfMemoryError) {
-                post { report("This TV does not have enough memory for that screen size.") }
+                post { report("This ${FormFactor.word} does not have enough memory for that screen size.") }
                 return
             }
             remoteWidth = width
@@ -632,10 +666,9 @@ class RdpSessionView @JvmOverloads constructor(
         canvas.drawColor(Color.BLACK)
         synchronized(bitmapLock) {
             bitmap?.let { b ->
-                val scale = minOf(width.toFloat() / b.width, height.toFloat() / b.height)
-                val w = b.width * scale
-                val h = b.height * scale
-                destination.set((width - w) / 2, (height - h) / 2, (width + w) / 2, (height + h) / 2)
+                frame.layout(width, height, coveredBottom, b.width, b.height)
+                val scale = frame.scale
+                destination.set(frame.left, frame.top, frame.left + b.width * scale, frame.top + b.height * scale)
                 canvas.drawBitmap(b, null, destination, bitmapPaint)
                 if (remotePointer) {
                     val x = destination.left + pointerX * scale
@@ -697,6 +730,9 @@ class RdpSessionView @JvmOverloads constructor(
         val device = event.device
         val fromMouseSource = (event.source and InputDevice.SOURCE_MOUSE) == InputDevice.SOURCE_MOUSE
         val allowed = when {
+            // Phones and tablets have no TV remote to keep out: every pointer counts, including the
+            // system-made mouse of desktop modes that turn the phone into a touchpad.
+            !FormFactor.isTv -> event.isFromSource(InputDevice.SOURCE_CLASS_POINTER)
             (event.source and InputDevice.SOURCE_TOUCHSCREEN) == InputDevice.SOURCE_TOUCHSCREEN -> true
             // Many TVs (confirmed on a Hisense) forward a real mouse's input as a system-created
             // 'Virtual' device (id -1). It cannot be identified per device, so accept mouse-source
@@ -759,8 +795,292 @@ class RdpSessionView @JvmOverloads constructor(
         }
     }
 
+    // ---- phone, tablet and desktop mode -----------------------------------------------------------
+
+    private val frame = PictureFrame()
+    private var coveredBottom = 0
+    private var fineX = 960f
+    private var fineY = 540f
+    private var gestureLastX = 0f
+    private var gestureLastY = 0f
+
+    private fun density() = resources.displayMetrics.density
+
+    private fun smallTouchScreen(): Boolean =
+        !HandheldSession.desktop && resources.configuration.smallestScreenWidthDp < 600
+
+    private fun handheldRemoteSize(): Pair<Int, Int> {
+        val metrics = resources.displayMetrics
+        val w = if (width > 0) width else metrics.widthPixels
+        val h = if (height > 0) height else metrics.heightPixels
+        return RemoteSize.forWindow(w, h, smallTouchScreen())
+    }
+
+    /** Height at the bottom of the view hidden by the on-screen keyboard, in pixels. */
+    fun setCoveredBottom(pixels: Int) {
+        if (coveredBottom == pixels) return
+        coveredBottom = pixels
+        revealPointer()
+    }
+
+    private fun revealPointer() {
+        frame.layout(width, height, coveredBottom, remoteWidth, remoteHeight)
+        frame.reveal(pointerX.toFloat(), pointerY.toFloat(), width, height - coveredBottom, 40f * density())
+        frame.layout(width, height, coveredBottom, remoteWidth, remoteHeight)
+        postInvalidateOnAnimation()
+    }
+
+    private fun sendPointer(flags: Int) {
+        synchronized(nativeInputLock) {
+            val id = instance
+            if (id != 0L && !closed && ready) LibFreeRDP.freerdp_send_cursor_event(id, pointerX, pointerY, flags)
+        }
+    }
+
+    private fun onHeld() = gestures.held()
+    private val holdRunnable = Runnable { onHeld() }
+    private val gestures: TouchGestures = TouchGestures(
+        android.view.ViewConfiguration.get(context).scaledTouchSlop.toFloat(),
+        object : TouchActions {
+            override fun moveBy(dx: Float, dy: Float) {
+                val speed = 1.4f / frame.scale.coerceAtLeast(0.05f)
+                setPointer(fineX + dx * speed, fineY + dy * speed, show = true)
+                revealPointer()
+            }
+
+            override fun moveTo(x: Float, y: Float) = setPointer(
+                (x - frame.left) / frame.scale.coerceAtLeast(0.05f),
+                (y - frame.top) / frame.scale.coerceAtLeast(0.05f),
+                show = false,
+            )
+
+            override fun button(right: Boolean, down: Boolean) =
+                sendPointer((if (right) 0x2000 else 0x1000) or (if (down) 0x8000 else 0))
+
+            override fun scroll(dx: Float, dy: Float) {
+                val notch = 48f * density()
+                verticalWheel.add(dy / notch)?.let(::sendPointer)
+                horizontalWheel.add(-dx / notch)?.let(::sendPointer)
+            }
+
+            override fun zoom(factor: Float, x: Float, y: Float) {
+                frame.zoomBy(factor, x, y)
+                frame.layout(width, height, coveredBottom, remoteWidth, remoteHeight)
+                postInvalidateOnAnimation()
+            }
+
+            override fun pan(dx: Float, dy: Float) = frame.panBy(dx, dy)
+            override fun startHoldTimer() {
+                postDelayed(holdRunnable, android.view.ViewConfiguration.getLongPressTimeout().toLong())
+            }
+            override fun cancelHoldTimer() {
+                removeCallbacks(holdRunnable)
+            }
+            override fun holdFeedback() {
+                performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+            }
+        },
+    )
+
+    private fun setPointer(x: Float, y: Float, show: Boolean) {
+        fineX = x.coerceIn(0f, (remoteWidth - 1).toFloat())
+        fineY = y.coerceIn(0f, (remoteHeight - 1).toFloat())
+        pointerX = fineX.toInt()
+        pointerY = fineY.toInt()
+        remotePointer = show
+        sendPointer(0x0800)
+        postInvalidateOnAnimation()
+    }
+
+    private fun handleFingers(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                requestFocus()
+                // Continue from wherever a mouse or stylus left the pointer.
+                if (fineX.toInt() != pointerX || fineY.toInt() != pointerY) {
+                    fineX = pointerX.toFloat()
+                    fineY = pointerY.toFloat()
+                }
+                frame.layout(width, height, coveredBottom, remoteWidth, remoteHeight)
+                gestures.mode = HandheldSession.touchMode
+                gestures.down(event.x, event.y, event.eventTime)
+            }
+            MotionEvent.ACTION_POINTER_DOWN -> if (event.pointerCount == 2) {
+                gestures.secondDown(event.getX(0), event.getY(0), event.getX(1), event.getY(1), event.eventTime)
+            }
+            MotionEvent.ACTION_MOVE -> if (event.pointerCount == 1) {
+                gestures.move(event.x, event.y)
+            } else {
+                gestures.moveTwo(event.getX(0), event.getY(0), event.getX(1), event.getY(1))
+            }
+            MotionEvent.ACTION_POINTER_UP -> gestures.secondUp(event.eventTime)
+            MotionEvent.ACTION_UP -> {
+                performClick()
+                gestures.up(event.eventTime)
+            }
+            MotionEvent.ACTION_CANCEL -> gestures.cancel()
+        }
+        return true
+    }
+
+    /** Laptop-style touchpads report a two-finger slide as one moving finger with this label. */
+    private fun handleTouchpadSwipe(event: MotionEvent): Boolean {
+        if (android.os.Build.VERSION.SDK_INT < 34 ||
+            event.classification != MotionEvent.CLASSIFICATION_TWO_FINGER_SWIPE
+        ) {
+            return false
+        }
+        if (event.actionMasked == MotionEvent.ACTION_MOVE) {
+            val notch = 48f * density()
+            verticalWheel.add((event.y - gestureLastY) / notch)?.let(::sendPointer)
+            horizontalWheel.add((gestureLastX - event.x) / notch)?.let(::sendPointer)
+        }
+        gestureLastX = event.x
+        gestureLastY = event.y
+        return true
+    }
+
+    // The computer's desktop follows the window in desktop mode, split screen and after rotation.
+    private val resizeRunnable = Runnable {
+        val id = instance
+        if (closed || !ready || id == 0L) return@Runnable
+        val (w, h) = handheldRemoteSize()
+        if (w == remoteWidth && h == remoteHeight) return@Runnable
+        // Computers without live resize ignore this; the picture is then only scaled to fit.
+        synchronized(nativeInputLock) {
+            if (instance != 0L && !closed) LibFreeRDP.freerdp_send_monitor_layout(instance, w, h)
+        }
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        requestWindowMatch()
+    }
+
+    fun requestWindowMatch() {
+        if (FormFactor.isTv) return
+        removeCallbacks(resizeRunnable)
+        postDelayed(resizeRunnable, 700L)
+    }
+
+    // On-screen keyboard. Text goes out as characters, so any language works; keys and shortcuts go
+    // out as key presses.
+    override fun onCheckIsTextEditor(): Boolean = !FormFactor.isTv
+
+    override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
+        if (FormFactor.isTv) return super.onCreateInputConnection(outAttrs)
+        // "Visible password" keeps keyboards from learning or predicting what is typed.
+        outAttrs.inputType = InputType.TYPE_CLASS_TEXT or
+            InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        outAttrs.imeOptions = EditorInfo.IME_FLAG_NO_FULLSCREEN or EditorInfo.IME_FLAG_NO_EXTRACT_UI or
+            EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING or EditorInfo.IME_ACTION_NONE
+        return ScreenKeyboard()
+    }
+
+    private inner class ScreenKeyboard : BaseInputConnection(this, false) {
+        private var composing = ""
+
+        private fun apply(next: String) {
+            val change = TextEdit.between(composing, next)
+            repeat(change.deletes) { tapKey(RdpKeyMapper.VK_BACK) }
+            typeText(change.insert)
+        }
+
+        override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+            apply(text?.toString().orEmpty())
+            composing = ""
+            return true
+        }
+
+        override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
+            val next = text?.toString().orEmpty()
+            apply(next)
+            composing = next
+            return true
+        }
+
+        override fun finishComposingText(): Boolean {
+            composing = ""
+            return true
+        }
+
+        override fun setComposingRegion(start: Int, end: Int): Boolean = false
+
+        override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
+            composing = ""
+            repeat(beforeLength.coerceIn(0, 200)) { tapKey(RdpKeyMapper.VK_BACK) }
+            repeat(afterLength.coerceIn(0, 200)) { tapKey(RdpKeyMapper.VK_DELETE or RdpKeyMapper.KBD_EXT) }
+            return true
+        }
+
+        override fun deleteSurroundingTextInCodePoints(beforeLength: Int, afterLength: Int): Boolean =
+            deleteSurroundingText(beforeLength, afterLength)
+
+        override fun performEditorAction(actionCode: Int): Boolean {
+            tapKey(RdpKeyMapper.VK_RETURN)
+            return true
+        }
+
+        override fun sendKeyEvent(event: KeyEvent): Boolean {
+            if (event.keyCode == KeyEvent.KEYCODE_BACK) return super.sendKeyEvent(event)
+            if (event.action != KeyEvent.ACTION_DOWN) return true
+            val c = event.unicodeChar
+            if (c >= 0x20 && c != 0x7F && c and android.view.KeyCharacterMap.COMBINING_ACCENT == 0) {
+                typeText(String(Character.toChars(c)))
+            } else if (!RdpKeyMapper.isModifierOrLockKey(event.keyCode)) {
+                val vk = RdpKeyMapper.virtualKey(event.keyCode, false, DeviceRole.KEYBOARD)
+                if (vk != 0) tapKey(vk)
+            }
+            return true
+        }
+    }
+
+    /** One key press, together with any Ctrl, Alt, Shift or Windows key tapped before it. */
+    fun tapKey(vk: Int, extraShift: Boolean = false) {
+        val modifiers = KeyLatch.take().toMutableList()
+        if (extraShift && RdpKeyMapper.VK_LSHIFT !in modifiers) modifiers += RdpKeyMapper.VK_LSHIFT
+        modifiers.forEach { sendVirtualKey(it, true, generation) }
+        sendVirtualKey(vk, true, generation)
+        sendVirtualKey(vk, false, generation)
+        modifiers.reversed().forEach { sendVirtualKey(it, false, generation) }
+    }
+
+    fun typeText(text: String) {
+        val unicode = synchronized(nativeInputLock) {
+            val id = instance
+            id != 0L && !closed && LibFreeRDP.freerdp_is_unicode_input_supported(id)
+        }
+        for (c in text) {
+            val key = AsciiKeys.of(c)
+            when {
+                c == '\n' -> tapKey(RdpKeyMapper.VK_RETURN)
+                c == '\t' -> tapKey(RdpKeyMapper.VK_TAB)
+                key != null && (KeyLatch.keys.isNotEmpty() || !unicode) -> tapKey(key.vk, key.shift)
+                else -> sendUnicodeChar(c.code, generation)
+            }
+        }
+        if (coveredBottom > 0) revealPointer()
+    }
+
+    fun showScreenKeyboard() {
+        requestFocus()
+        context.getSystemService(InputMethodManager::class.java)?.showSoftInput(this, 0)
+    }
+
+    fun hideScreenKeyboard() {
+        context.getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(windowToken, 0)
+    }
+
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (!isPointerSourceAllowed(event)) return false
+        if (!FormFactor.isTv) {
+            if (handleTouchpadSwipe(event)) return true
+            if (event.isFromSource(InputDevice.SOURCE_TOUCHSCREEN) &&
+                event.getToolType(0) == MotionEvent.TOOL_TYPE_FINGER
+            ) {
+                return handleFingers(event)
+            }
+        }
         if (event.actionMasked == MotionEvent.ACTION_UP) {
             performClick()
         }

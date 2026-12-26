@@ -17,6 +17,7 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -36,6 +37,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -132,8 +134,12 @@ class MainActivity : ComponentActivity() {
         super.onStop()
         if (isChangingConfigurations) return
         leftAtMs = SystemClock.elapsedRealtime()
-        if (!KeyboardCaptureService.isAwaitingSystemEnable(this)) lock()
-    }
+        if (KeyboardCaptureService.isAwaitingSystemEnable(this)) return
+        // On a phone people hop between apps, so a short trip away keeps the session.
+        if (FormFactor.isTv) lock() else lockLater.postDelayed(lockTask, 120_000L)    }
+
+    private val lockLater = Handler(Looper.getMainLooper())
+    private val lockTask = Runnable { lock() }
 
     private fun lock() {
         if (!AppLock.unlocked) return
@@ -143,6 +149,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        lockLater.removeCallbacks(lockTask)
         if (leftAtMs != 0L && SystemClock.elapsedRealtime() - leftAtMs > 120_000L) lock()
         leftAtMs = 0L
         KeyboardCaptureService.foreground = true
@@ -154,7 +161,7 @@ class MainActivity : ComponentActivity() {
         SessionInputRouter.global.setActivityResumed(true)
         SessionInputRouter.global.setActivityWindowFocus(hasWindowFocus())
         if (SessionState.suppressSoftIme && !SessionState.allowTempTvKeyboard) {
-            window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN)
+            window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN or FormFactor.adjustMode)
             val ime = getSystemService(InputMethodManager::class.java)
             val token = currentFocus?.windowToken ?: window.decorView.windowToken
             ime?.hideSoftInputFromWindow(token, 0)
@@ -172,7 +179,7 @@ class MainActivity : ComponentActivity() {
         super.onWindowFocusChanged(hasFocus)
         SessionInputRouter.global.setActivityWindowFocus(hasFocus)
         if (hasFocus && SessionState.suppressSoftIme && !SessionState.allowTempTvKeyboard) {
-            window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN)
+            window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN or FormFactor.adjustMode)
             val ime = getSystemService(InputMethodManager::class.java)
             val token = currentFocus?.windowToken ?: window.decorView.windowToken
             ime?.hideSoftInputFromWindow(token, 0)
@@ -182,6 +189,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         volumeControlStream = AudioManager.STREAM_MUSIC
+        FormFactor.init(this)
         CredentialVault.initialize(this)
         KeyboardCaptureService.ensureServiceEnabledIfPossible(this)
         KeyboardCaptureService.syncDiagnostics(this)
@@ -202,9 +210,15 @@ class MainActivity : ComponentActivity() {
         // The service may be re-enabled a moment after launch; re-check shortly after start-up too.
         Handler(Looper.getMainLooper()).postDelayed({ uiRefreshTick.value++ }, 1500L)
 
-        @Suppress("DEPRECATION")
-        window.decorView.systemUiVisibility = 0x00000400 or 0x00000200 or 0x00001000
-        window.callback?.let { baseCallback ->
+        if (FormFactor.isTv) {
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility = 0x00000400 or 0x00000200 or 0x00001000
+        } else {
+            enableEdgeToEdge(
+                androidx.activity.SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+                androidx.activity.SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            )
+        }        window.callback?.let { baseCallback ->
             window.callback = SessionWindowCallback(baseCallback)
         }
         setContent {
@@ -224,6 +238,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        lockLater.removeCallbacks(lockTask)
         inputManager?.unregisterInputDeviceListener(inputDeviceListener)
         inputManager = null
         try {
@@ -257,7 +272,11 @@ class MainActivity : ComponentActivity() {
         if (RdpSessionView.active?.handleMouseSideButton(event) == true) return true
         val role = DeviceClassifier.classifyEventDevice(this, event.device)
         val allowHomeAsWin = KeyboardCaptureService.allowHomeAsWin(this)
-        when (SessionInputRouter.global.routeFromActivity(RouterKeyInput.from(event), role, allowHomeAsWin)) {
+        // A phone's Back gesture opens the session menu instead of ending the session, and there is no
+        // TV remote, so every other key is a keyboard key.
+        if (!FormFactor.isTv && role != DeviceRole.KEYBOARD && event.keyCode == KeyEvent.KEYCODE_BACK) return false
+        val routed = if (!FormFactor.isTv && role != DeviceRole.IGNORED) DeviceRole.KEYBOARD else role
+        when (SessionInputRouter.global.routeFromActivity(RouterKeyInput.from(event), routed, allowHomeAsWin)) {
             ActivityRouteResult.DisconnectToHome -> {
                 SessionState.disconnectToHome("Disconnected. Your computer session remains active.")
                 return true
@@ -270,7 +289,7 @@ class MainActivity : ComponentActivity() {
             val shouldSuppress = SessionState.suppressSoftIme ||
                 DeviceClassifier.hasReadyKeyboardAndMouse(this).first
             if (role == DeviceRole.KEYBOARD || (shouldSuppress && !SessionState.allowTempTvKeyboard)) {
-                window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN)
+                window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN or FormFactor.adjustMode)
                 val ime = getSystemService(InputMethodManager::class.java)
                 val token = currentFocus?.windowToken ?: window.decorView.windowToken
                 ime?.hideSoftInputFromWindow(token, 0)
@@ -332,7 +351,7 @@ private fun TvCompApp(
 
     val scope = rememberCoroutineScope()
     val preferences = remember { ctx.getSharedPreferences("welcome", android.content.Context.MODE_PRIVATE) }
-    var welcome by remember { mutableStateOf(!preferences.getBoolean("complete", false)) }
+    var welcome by remember { mutableStateOf(FormFactor.isTv && !preferences.getBoolean("complete", false)) }
     val gearState = remember(refreshTick) { DeviceClassifier.hasReadyKeyboardAndMouse(ctx) }
     val hasPhysicalKeyboard = gearState.first
     val hasMouse = gearState.second
@@ -342,7 +361,8 @@ private fun TvCompApp(
         KeyboardCaptureService.ensureServiceEnabledIfPossible(ctx)
         KeyboardCaptureService.isSpecialKeysActive(ctx)
     }
-    val gearReady = hasPhysicalKeyboard && hasMouse && specialKeysActive
+    val gearReady = !FormFactor.isTv || (hasPhysicalKeyboard && hasMouse && specialKeysActive)
+    var handheldSettingsOpen by remember { mutableStateOf(false) }
     var showSpecialKeysDisclosure by remember { mutableStateOf(false) }
 
     // Keyboard + mouse + special keys gate: pending action runs once all three are present.
@@ -370,16 +390,16 @@ private fun TvCompApp(
     }
 
     // The TV keyboard never shows while a physical keyboard is connected, nor anywhere in the wizard.
-    val suppressIme = hasPhysicalKeyboard || editing
+    val suppressIme = hasPhysicalKeyboard || (editing && FormFactor.isTv)
 
     LaunchedEffect(suppressIme) {
         SessionState.suppressSoftIme = suppressIme
         val act = ctx as? Activity ?: return@LaunchedEffect
         act.window.setSoftInputMode(
             if (suppressIme) {
-                WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
+                WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN or FormFactor.adjustMode
             } else {
-                WindowManager.LayoutParams.SOFT_INPUT_STATE_UNSPECIFIED
+                WindowManager.LayoutParams.SOFT_INPUT_STATE_UNSPECIFIED or FormFactor.adjustMode
             },
         )
         if (suppressIme) {
@@ -426,7 +446,15 @@ private fun TvCompApp(
     ) {
         SuppressSoftImeScope(suppressIme = suppressIme) {
             Surface(Modifier.fillMaxSize(), color = TvInk) {
-                Box(Modifier.fillMaxSize()) {
+                // The remote screen may use the whole display; everything else stays clear of the
+                // camera hole, the system bars and the on-screen keyboard.
+                Box(
+                    if (FormFactor.isTv || SessionState.connected) {
+                        Modifier.fillMaxSize()
+                    } else {
+                        Modifier.fillMaxSize().safeDrawingPadding()
+                    },
+                ) {
                     Box(Modifier.fillMaxSize().background(TvInk))
 
                     if (welcome) {
@@ -449,6 +477,7 @@ private fun TvCompApp(
                             },
                         )
                     } else if (SessionState.connected) {
+                        if (!FormFactor.isTv) HandheldSessionWindow(refreshTick)
                         SessionView(
                             initialProfile = SessionState.current!!,
                             hasPhysicalKeyboard = hasPhysicalKeyboard,
@@ -502,6 +531,39 @@ private fun TvCompApp(
                                 inputBlocked = gateVisible,
                             )
                         }
+                    } else if (handheldSettingsOpen) {
+                        HandheldSettings(
+                            onBack = { handheldSettingsOpen = false },
+                            onKeyboard = { keyboardSettingsOpen = true },
+                        )
+                    } else if (!FormFactor.isTv) {
+                        HandheldHome(
+                            profiles = profiles,
+                            message = message,
+                            onAdd = {
+                                active = null
+                                editing = true
+                            },
+                            onConnect = { p ->
+                                HandheldSession.touchMode = HandheldPrefs(ctx).touchMode
+                                (ctx as? Activity)?.let {
+                                    HandheldSession.desktop = DesktopMode.isActive(it, HandheldPrefs(it).screenMode)
+                                }
+                                startConnection(p)
+                            },
+                            onEdit = { p ->
+                                active = p
+                                editing = true
+                            },
+                            onDelete = { p ->
+                                scope.launch {
+                                    store.delete(p.id)
+                                    profiles = store.read()
+                                }
+                            },
+                            onSettings = { handheldSettingsOpen = true },
+                            onAbout = { aboutOpen = true },
+                        )
                     } else {
                         Box(Modifier.fillMaxSize().focusProperties { canFocus = !gateVisible && streamingPrompt == null }) {
                         HomeScreen(
@@ -1289,7 +1351,7 @@ private fun HmBigButton(
  * Cancel has initial focus; Back also cancels.
  */
 @Composable
-private fun HmConfirmRemove(
+internal fun HmConfirmRemove(
     name: String,
     onCancel: () -> Unit,
     onRemove: () -> Unit,
@@ -1314,7 +1376,7 @@ private fun HmConfirmRemove(
         Column(
             Modifier
                 .widthIn(max = 520.dp)
-                .fillMaxWidth(0.5f)
+                .fillMaxWidth(if (FormFactor.isTv) 0.5f else 0.92f)
                 .background(TvPanel, shape)
                 .border(1.dp, GlassBorderSubtle, shape)
                 .padding(horizontal = 28.dp, vertical = 24.dp),
@@ -1376,36 +1438,39 @@ private fun AboutScreen(
                     Column {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text("TVComp", color = TvWhite, fontSize = spec.headingSp(26f), fontWeight = FontWeight.Bold)
-                            StatusPill("v0.1.0 · Android TV", TvPanel, TvMuted)
+                            StatusPill("v${BuildConfig.VERSION_NAME} · ${if (FormFactor.isTv) "Android TV" else "Android"}", TvPanel, TvMuted)
                         }
                         Text(
-                            "Direct remote desktop access on your television",
+                            if (FormFactor.isTv) "Direct remote desktop access on your television" else "Your computer, on your ${FormFactor.word}",
                             color = TvMuted,
                             fontSize = 14.sp,
                         )
                     }
                 }
-                TvButton("Replay Guide", onReplayWelcome, compact = spec.compact)
-                Spacer(Modifier.width(10.dp))
+                if (FormFactor.isTv) {
+                    TvButton("Replay Guide", onReplayWelcome, compact = spec.compact)
+                    Spacer(Modifier.width(10.dp))
+                }
                 TvButton("Back", onBack, modifier = Modifier.focusRequester(backFocus), primary = true, compact = spec.compact)
             }
 
             Spacer(Modifier.height(if (spec.compactHeight) 14.dp else 20.dp))
 
-            Row(
-                Modifier.fillMaxWidth().weight(1f),
-                horizontalArrangement = Arrangement.spacedBy(if (spec.compactWidth) 14.dp else 20.dp),
-            ) {
-                Column(
-                    Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .verticalScroll(rememberScrollState())
-                        .background(GlassSurface, RoundedCornerShape(18.dp))
-                        .border(1.dp, GlassBorderSubtle, RoundedCornerShape(18.dp))
-                        .padding(if (spec.compact) 16.dp else 22.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
+            val aboutFrame = Modifier
+                .background(GlassSurface, RoundedCornerShape(18.dp))
+                .border(1.dp, GlassBorderSubtle, RoundedCornerShape(18.dp))
+            val aboutPadding = Modifier.padding(if (spec.compact) 16.dp else 22.dp)
+            TwoPane(
+                modifier = Modifier.weight(1f),
+                gap = if (spec.compactWidth) 14.dp else 20.dp,
+                firstWeight = 1f,
+                secondWeight = 1f,
+                spacing = 10.dp,
+                firstFrame = aboutFrame,
+                secondFrame = aboutFrame,
+                firstPadding = aboutPadding,
+                secondPadding = aboutPadding,
+                first = {
                     Text("MISSION", color = TvBlue, fontSize = 11.sp, letterSpacing = 1.6.sp, fontWeight = FontWeight.Bold)
                     Text("Helping students access a computer", color = TvWhite, fontSize = spec.headingSp(20f), fontWeight = FontWeight.SemiBold)
                     Text(
@@ -1415,23 +1480,17 @@ private fun AboutScreen(
                         lineHeight = 20.sp,
                     )
                     Text(
-                        "Connect a USB or Bluetooth keyboard and mouse to your Android TV, and work comfortably on a large screen.",
+                        if (FormFactor.isTv) {
+                            "Connect a USB or Bluetooth keyboard and mouse to your Android TV, and work comfortably on a large screen."
+                        } else {
+                            "Use touch anywhere, or a keyboard, mouse and monitor in your device's desktop mode."
+                        },
                         color = TvMuted,
                         fontSize = 14.sp,
                         lineHeight = 20.sp,
                     )
-                }
-
-                Column(
-                    Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .verticalScroll(rememberScrollState())
-                        .background(GlassSurface, RoundedCornerShape(18.dp))
-                        .border(1.dp, GlassBorderSubtle, RoundedCornerShape(18.dp))
-                        .padding(if (spec.compact) 16.dp else 22.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
+                },
+                second = {
                     Text("HOW IT WORKS & PRIVACY", color = TvBlue, fontSize = 11.sp, letterSpacing = 1.6.sp, fontWeight = FontWeight.Bold)
                     Text("Local, direct, and honest", color = TvWhite, fontSize = spec.headingSp(20f), fontWeight = FontWeight.SemiBold)
                     Text(
@@ -1441,7 +1500,7 @@ private fun AboutScreen(
                         lineHeight = 19.sp,
                     )
                     Text(
-                        "• Saved sign-in passwords are encrypted on this TV with Android Keystore AES-GCM. They are only used to sign in to the computer you chose.",
+                        "• Saved sign-in passwords are encrypted on this ${FormFactor.word} with Android Keystore AES-GCM. They are only used to sign in to the computer you chose.",
                         color = TvMuted,
                         fontSize = 13.sp,
                         lineHeight = 19.sp,
@@ -1452,8 +1511,8 @@ private fun AboutScreen(
                         fontSize = 13.sp,
                         lineHeight = 19.sp,
                     )
-                }
-            }
+                },
+            )
         }
 
         // Product footer
@@ -1463,7 +1522,7 @@ private fun AboutScreen(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                "TVComp for Android TV",
+                if (FormFactor.isTv) "TVComp for Android TV" else "TVComp Mobile",
                 color = TvMuted.copy(alpha = 0.7f),
                 fontSize = 12.sp,
             )
@@ -1507,6 +1566,7 @@ private fun SessionView(
                 certPrompt?.second?.invoke(0)
                 certPrompt = null
             }
+            !FormFactor.isTv && !overlayShowing && status.isBlank() -> shortcutMenuOpen = true
             else -> SessionState.disconnectToHome("Disconnected. Your computer session remains active.")
         }
     }
@@ -1612,6 +1672,10 @@ private fun SessionView(
             )
         }
 
+        if (!FormFactor.isTv && !overlayShowing) {
+            HandheldSessionControls(onMenu = { RdpSessionView.active?.openShortcutMenu() })
+        }
+
         val activeCert = certPrompt
         if (activeCert != null) {
             Box(
@@ -1656,7 +1720,7 @@ private fun SessionView(
                             CredentialVault.remove(updated.id)
                             pendingOneTimePassword = newPass.toCharArray()
                             if (saveEncrypted) {
-                                Toast.makeText(context, "This TV could not save the password. It is used once.", Toast.LENGTH_LONG).show()
+                                Toast.makeText(context, "This ${FormFactor.word} could not save the password. It is used once.", Toast.LENGTH_LONG).show()
                             }
                         }
                         profile = updated

@@ -94,13 +94,13 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 
 internal fun hideSoftKeyboardNow(context: Context, view: View) {
-    (context as? Activity)?.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN)
+    (context as? Activity)?.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN or FormFactor.adjustMode)
     val imm = context.getSystemService(InputMethodManager::class.java)
     imm?.hideSoftInputFromWindow(view.windowToken, 0)
 }
 
 internal fun showSoftKeyboardNow(context: Context, view: View) {
-    (context as? Activity)?.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_UNSPECIFIED)
+    (context as? Activity)?.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_UNSPECIFIED or FormFactor.adjustMode)
     val imm = context.getSystemService(InputMethodManager::class.java)
     imm?.showSoftInput(view, InputMethodManager.SHOW_IMPLICIT)
 }
@@ -358,7 +358,7 @@ internal fun TvGlowingField(
                                 view.postDelayed({ hideSoftKeyboardNow(context, view) }, 120L)
                             } else if (enabled) {
                                 (context as? Activity)?.window?.setSoftInputMode(
-                                    WindowManager.LayoutParams.SOFT_INPUT_STATE_UNSPECIFIED,
+                                    WindowManager.LayoutParams.SOFT_INPUT_STATE_UNSPECIFIED or FormFactor.adjustMode,
                                 )
                             }
                         }
@@ -399,7 +399,7 @@ internal fun TvGlowingField(
             val err = errorMessage?.takeIf { it.isNotBlank() }
             val hint = err ?: supportingHint ?: when {
                 focused && suppressIme -> "Type directly on your physical keyboard"
-                focused -> "Press OK to open the TV keyboard · Back closes it"
+                focused && FormFactor.isTv -> "Press OK to open the TV keyboard · Back closes it"
                 else -> ""
             }
             if (hint.isNotEmpty()) {
@@ -610,12 +610,14 @@ internal fun ConnectionAuthPromptCard(
             lineHeight = 18.sp,
         )
 
-        InputModeCompactBar(
-            hasPhysicalKeyboard = hasPhysicalKeyboard,
-            allowTempTvKeyboard = allowTempTvKeyboard,
-            onToggleTempTvKeyboard = onToggleTempTvKeyboard,
-            compact = spec.compactHeight,
-        )
+        if (FormFactor.isTv) {
+            InputModeCompactBar(
+                hasPhysicalKeyboard = hasPhysicalKeyboard,
+                allowTempTvKeyboard = allowTempTvKeyboard,
+                onToggleTempTvKeyboard = onToggleTempTvKeyboard,
+                compact = spec.compactHeight,
+            )
+        }
 
         TvGlowingField(
             label = "Computer Username",
@@ -662,11 +664,11 @@ internal fun ConnectionAuthPromptCard(
         }
 
         TvOnOffToggleCard(
-            title = "Save password on this TV (encrypted)",
+            title = "Save password on this ${FormFactor.word} (encrypted)",
             description = if (saveEncrypted) {
-                "Encrypted on this TV with Android Keystore AES-GCM."
+                "Encrypted on this ${FormFactor.word} with Android Keystore AES-GCM."
             } else {
-                "Session only — password will not be stored on this TV."
+                "Session only — password will not be stored on this ${FormFactor.word}."
             },
             checked = saveEncrypted,
             statusText = if (saveEncrypted) "Saved locally" else "Session only",
@@ -701,6 +703,7 @@ data class CertificatePromptData(
     val changed: Boolean,
 )
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun CertificatePromptCard(
     data: CertificatePromptData,
@@ -759,7 +762,7 @@ internal fun CertificatePromptCard(
 
         Text(
             text = if (data.changed) {
-                "This computer's certificate does not match what was previously trusted on this TV. " +
+                "This computer's certificate does not match what was previously trusted on this ${FormFactor.word}. " +
                     "Only continue if you reinstalled or updated the remote computer."
             } else {
                 "First time connecting to this computer. Confirm the certificate details below before trusting it."
@@ -793,15 +796,13 @@ internal fun CertificatePromptCard(
             )
         }
 
-        Row(
+        FlowRow(
             Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.End,
-            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             TvButton("Cancel", onCancel, modifier = Modifier.focusRequester(initialFocus))
-            Spacer(Modifier.width(10.dp))
             TvButton("Trust once", onTrustOnce)
-            Spacer(Modifier.width(10.dp))
             TvButton("Always trust", onAlwaysTrust, primary = !data.changed)
         }
     }
@@ -872,7 +873,7 @@ internal fun AddEditComputerWizard(
 ) {
     // Product rule: the TV on-screen keyboard never shows in this flow. The legacy
     // hasPhysicalKeyboard / allowTempTvKeyboard / onToggleTempTvKeyboard parameters are ignored.
-    val suppressIme = true
+    val suppressIme = FormFactor.isTv || hasPhysicalKeyboard
 
     val initialUser = initial?.username.orEmpty()
     val initialLocal = initial == null || initialUser.startsWith(".\\")
@@ -907,7 +908,8 @@ internal fun AddEditComputerWizard(
     // change), the TV on-screen keyboard is pushed back down. Cheap: a no-op while hidden.
     val guardContext = LocalContext.current
     val guardView = LocalView.current
-    LaunchedEffect(Unit) {
+    LaunchedEffect(suppressIme) {
+        if (!suppressIme) return@LaunchedEffect
         hideSoftKeyboardNow(guardContext, guardView)
         while (true) {
             awHideImeOnly(guardContext, guardView)
@@ -915,6 +917,7 @@ internal fun AddEditComputerWizard(
         }
     }
     LaunchedEffect(step) {
+        if (!suppressIme) return@LaunchedEffect
         repeat(12) {
             hideSoftKeyboardNow(guardContext, guardView)
             delay(80)
@@ -966,7 +969,7 @@ internal fun AddEditComputerWizard(
         if (vaultFailed) {
             android.widget.Toast.makeText(
                 guardContext,
-                "This TV could not save the password. You will be asked for it when you connect.",
+                "This ${FormFactor.word} could not save the password. You will be asked for it when you connect.",
                 android.widget.Toast.LENGTH_LONG,
             ).show()
         }
@@ -1036,19 +1039,17 @@ internal fun AddEditComputerWizard(
                 },
             )
 
-            Row(
-                Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(if (spec.compactWidth) 18.dp else 28.dp),
-            ) {
-                Column(
-                    Modifier
-                        .weight(1.15f)
-                        .fillMaxHeight()
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
+            TwoPane(
+                modifier = Modifier.weight(1f),
+                gap = if (spec.compactWidth) 18.dp else 28.dp,
+                firstWeight = 1.15f,
+                secondWeight = 1f,
+                spacing = 12.dp,
+                secondFrame = Modifier
+                    .background(Color(0x99000000), RoundedCornerShape(20.dp))
+                    .border(1.dp, GlassBorderSubtle, RoundedCornerShape(20.dp)),
+                secondPadding = Modifier.padding(20.dp),
+                first = {
                     when (step) {
                         0 -> {
                             AwTitle("What should we ", "call", " this computer?")
@@ -1090,7 +1091,7 @@ internal fun AddEditComputerWizard(
                             AwTitle("What is its ", "address?", "")
                             AwSubtitle(
                                 "A number like 192.168.1.20, or a name like study-pc. " +
-                                    "It must be on the same Wi-Fi or network as this TV.",
+                                    "It must be on the same Wi-Fi or network as this ${FormFactor.word}.",
                             )
                             TvGlowingField(
                                 label = "Address",
@@ -1172,8 +1173,8 @@ internal fun AddEditComputerWizard(
                                 )
                             }
                             TvOnOffToggleCard(
-                                title = "Save password on this TV",
-                                description = "Stored encrypted, on this TV only. Turn off on a shared TV.",
+                                title = "Save password on this ${FormFactor.word}",
+                                description = "Stored encrypted, on this ${FormFactor.word} only. Turn off on a shared ${FormFactor.word}.",
                                 checked = savePassword,
                                 statusText = if (savePassword) "Saved" else "Ask each time",
                                 statusBg = if (savePassword) TvGreenBg else TvOffTrack,
@@ -1183,19 +1184,9 @@ internal fun AddEditComputerWizard(
                             )
                         }
                     }
-                }
-
+                },
                 // Right-hand helper panel
-                Column(
-                    Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .background(Color(0x99000000), RoundedCornerShape(20.dp))
-                        .border(1.dp, GlassBorderSubtle, RoundedCornerShape(20.dp))
-                        .verticalScroll(rememberScrollState())
-                        .padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
+                second = {
                     when (step) {
                         0 -> AwPreview("It will appear on Home as", name.trim().ifBlank { "Study PC" })
                         1 -> {
@@ -1218,7 +1209,7 @@ internal fun AddEditComputerWizard(
                             ) {
                                 UxGlyph(UxGlyphKind.Lock, UxVolt, Modifier.size(72.dp))
                                 Text(
-                                    "Your password never leaves the TV except to sign in to the computer you chose.",
+                                    "Your password never leaves the ${FormFactor.word} except to sign in to the computer you chose.",
                                     color = TvWhite,
                                     fontSize = 18.sp,
                                     lineHeight = 24.sp,
@@ -1233,15 +1224,15 @@ internal fun AddEditComputerWizard(
                             }
                         }
                     }
-                }
-            }
+                },
+            )
 
             Row(
                 Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    "Press Enter on your keyboard to continue",
+                    if (suppressIme) "Press Enter on your keyboard to continue" else "",
                     color = TvMuted,
                     fontSize = 13.sp,
                     modifier = Modifier.weight(1f).padding(end = 12.dp),

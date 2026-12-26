@@ -15,16 +15,34 @@ android {
     namespace = "com.example.tvremote"
     compileSdk = 35
     defaultConfig {
-        applicationId = "com.example.tvremote"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "0.1.3"
-        // The Remote Desktop engine is 32-bit ARM only. Without this, small 64-bit library files make
-        // a 64-bit TV install the app in 64-bit mode, where the engine can never load.
-        ndk { abiFilters += "armeabi-v7a" }
         if (testBuild) applicationIdSuffix = ".test"
-        manifestPlaceholders["appLabel"] = if (testBuild) "TVComp Test" else "TVComp"
+    }
+    // Two separate apps. "tv" is the Android TV app; "mobile" is for phones, tablets and desktop mode.
+    flavorDimensions += "device"
+    productFlavors {
+        create("tv") {
+            dimension = "device"
+            applicationId = "com.example.tvremote"
+            versionCode = 4
+            versionName = "0.1.3"
+            // The TV engine is 32-bit ARM only. Without this, small 64-bit library files make a
+            // 64-bit TV install the app in 64-bit mode, where the engine can never load.
+            ndk { abiFilters += "armeabi-v7a" }
+            buildConfigField("boolean", "IS_TV", "true")
+            manifestPlaceholders["appLabel"] = if (testBuild) "TVComp Test" else "TVComp"
+        }
+        create("mobile") {
+            dimension = "device"
+            applicationId = "com.example.tvcomp.mobile"
+            versionCode = 1
+            versionName = "0.1.0"
+            // 64-bit for current phones (some run nothing else), 32-bit for older ones.
+            ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
+            buildConfigField("boolean", "IS_TV", "false")
+            manifestPlaceholders["appLabel"] = if (testBuild) "TVComp Mobile Test" else "TVComp Mobile"
+        }
     }
     signingConfigs {
         if (keystorePath != null) {
@@ -43,7 +61,7 @@ android {
             signingConfig = signingConfigs.findByName("tvcomp") ?: signingConfigs.getByName("debug")
         }
     }
-    buildFeatures { compose = true }
+    buildFeatures { compose = true; buildConfig = true }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
 }
