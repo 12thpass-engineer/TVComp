@@ -18,7 +18,15 @@ env:
 
 jobs:
   engine:
+    name: engine ${{ matrix.abi }}
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # 32-bit for TVs, 64-bit for phones and tablets.
+        abi: [armeabi-v7a, arm64-v8a]
+    env:
+      ABI: ${{ matrix.abi }}
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
@@ -60,17 +68,22 @@ jobs:
           cmake -S $src/cpp -B build -G Ninja \
             -DCMAKE_TOOLCHAIN_FILE="$ANDROID_HOME/ndk/$NDK_VERSION/build/cmake/android.toolchain.cmake" \
             -DCMAKE_MAKE_PROGRAM="$(command -v ninja)" \
-            -DANDROID_ABI=armeabi-v7a -DANDROID_PLATFORM=android-26 -DCMAKE_BUILD_TYPE=Release \
+            -DANDROID_ABI=$ABI -DANDROID_PLATFORM=android-26 -DCMAKE_BUILD_TYPE=Release \
             -DWITH_FFMPEG=OFF -DWITH_OPENH264=ON -DWITH_OPUS=OFF -DWITH_PNG=OFF -DWITH_JPEG=OFF -DWITH_WEBP=OFF -DWITH_CJSON=OFF
           cmake --build build --parallel "$(nproc)" > build.log 2>&1 || { grep -nE "error|Error|FAILED" build.log | head -40; tail -40 build.log; exit 1; }
           mkdir -p out
-          find $src/jniLibs/armeabi-v7a -maxdepth 1 -name '*.so' -exec cp {} out/ \;
+          find $src/jniLibs/$ABI -maxdepth 1 -name '*.so' -exec cp {} out/ \;
           cp "$(find build -name libfreerdp-android.so | head -1)" out/
           "$ANDROID_HOME/ndk/$NDK_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" --strip-unneeded out/*.so
       - name: Check against the app
         run: |
           nm="$ANDROID_HOME/ndk/$NDK_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin"
-          ls -l out; echo; ls -l app/src/main/jniLibs/armeabi-v7a
+          ls -l out
+          # Newer phones load libraries only when they are aligned to 16 KB pages.
+          if [ "$ABI" = arm64-v8a ]; then for f in out/*.so; do
+            "$nm/llvm-readelf" -lW "$f" | awk -v f="$f" '/LOAD/ && $NF != "0x4000" && $NF != "0x10000" {print "NOT 16 KB ALIGNED: " f; bad=1} END {exit bad}'; done; fi
+          "$nm/llvm-readelf" -d out/libfreerdp-client3.so | grep NEEDED
+          strings out/libfreerdp-client3.so | grep -iE 'audin' | sort -u | head -8
           strings out/libcrypto.so | grep -m1 -E '^OpenSSL [0-9]'
           strings out/libwinpr3.so | grep -m2 -E '^3\.[0-9]+\.[0-9]+'
           # Every native method the app declares must exist.
@@ -80,26 +93,9 @@ jobs:
           # Every library needed must be bundled or part of Android.
           for f in out/*.so; do "$nm/llvm-readelf" -d "$f" | sed -n "s/.*NEEDED.*\[\(.*\)\]/\1/p"; done | sort -u | while read -r n; do
             [ -f "out/$n" ] || echo "system library: $n"; done
-      - name: Throwaway key for test apps
-        # Not the real key. Kept so that a new test app can update the previous one.
-        if: github.ref == 'refs/heads/main'
+      - name: Share the engine
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download builds -p test-only.keystore || {
-            keytool -genkeypair -keystore test-only.keystore -storepass android -keypass android -alias test -keyalg RSA -keysize 2048 -validity 9000 -dname "CN=TVComp test only"
-            gh release upload builds test-only.keystore; }
-          { echo "TVCOMP_KEYSTORE=$PWD/test-only.keystore"; echo TVCOMP_KEYSTORE_PASSWORD=android; echo TVCOMP_KEY_ALIAS=test; echo TVCOMP_KEY_PASSWORD=android; } >> "$GITHUB_ENV"
-      - name: App with this engine
-        run: |
-          rm app/src/main/jniLibs/armeabi-v7a/*.so && cp out/*.so app/src/main/jniLibs/armeabi-v7a/
-          chmod +x gradlew
-          JAVA_HOME="$JAVA_HOME_17_X64" ./gradlew assembleRelease -PtestBuild
-          (cd out && sha256sum *.so > SHA256SUMS)
-      - name: Share the engine and a test app that uses it
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          cp app/build/outputs/apk/release/app-release.apk TVComp-Test-NewEngine.apk
-          (cd out && zip -q ../engine-armeabi-v7a.zip *)
-          gh release upload builds TVComp-Test-NewEngine.apk engine-armeabi-v7a.zip --clobber
+          (cd out && sha256sum *.so > SHA256SUMS && zip -q "../engine-$ABI.zip" *)
+          gh release upload builds "engine-$ABI.zip" --clobber
