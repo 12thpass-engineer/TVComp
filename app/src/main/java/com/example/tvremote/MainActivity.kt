@@ -144,7 +144,8 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         if (leftAtMs != 0L && SystemClock.elapsedRealtime() - leftAtMs > 120_000L) lock()
-        leftAtMs = 0L        KeyboardCaptureService.foreground = true
+        leftAtMs = 0L
+        KeyboardCaptureService.foreground = true
         KeyboardCaptureService.ensureServiceEnabledIfPossible(this)
         if (KeyboardCaptureService.onHostResumed(this)) {
             incompleteA11yAttempt.value = true
