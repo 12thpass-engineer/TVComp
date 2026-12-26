@@ -23,6 +23,9 @@ for n in re.findall(r"<node [^>]*>", sys.stdin.read()):
 }
 missing=0
 
+# Opens the session's button bar when it has shrunk, then taps one of its buttons.
+bar() { was=$missing; tap '•••' >/dev/null; missing=$was; tap "$1"; }
+
 adb install -r TVComp-Mobile-to-sign.apk
 adb logcat -c
 adb shell am start -W -n $main | grep -E 'Status|TotalTime'
@@ -38,17 +41,20 @@ adb shell input text tester; tap Next
 adb shell input text "$RDP_PASS"; sleep 1; shot 07-password; tap Connect
 sleep 1; shot 08-home-with-computer
 tap TestPC; sleep 6; shot 09-identity
-tap 'Always trust'; sleep 12; shot 10-session
+tap 'Always trust'; sleep 14; shot 10-session
 typed() { sudo cat /tmp/typed.log 2>/dev/null | tr -d '\r'; }
 
+# A tap must reach the computer as a click, which gives its window the focus.
+adb shell input tap $(adb shell wm size | tail -1 | grep -oE '[0-9]+x[0-9]+' | awk -Fx '{print int($1/2), int($2*0.55)}'); sleep 1
 # Keys as a real keyboard sends them.
 adb shell input text 'echo%skeys-ok'; adb shell input keyevent 66; sleep 2
 typed | grep -q '^keys-ok' && echo "PASS hardware-style typing" || { echo "FAIL hardware-style typing"; missing=1; }
+adb shell dumpsys input_method | grep -q 'mInputShown=true' && { echo 'FAIL the on-screen keyboard opened by itself'; missing=1; } || echo 'PASS the on-screen keyboard stayed closed'
 
 # Touch: slide the pointer, two quick taps, then the on-screen keyboard and its key row.
 w=$(adb shell wm size | tail -1 | grep -oE '[0-9]+x[0-9]+' | cut -dx -f1); h=$(adb shell wm size | tail -1 | grep -oE '[0-9]+x[0-9]+' | cut -dx -f2)
 adb shell input swipe $((w/3)) $((h/2)) $((w/2)) $((h/2+120)) 400; sleep 1; shot 11-pointer-moved
-tap Keyboard; sleep 2; shot 12-keyboard
+bar Keyboard; sleep 2; shot 12-keyboard
 if [ "$name" = phone ]; then
   # l, s, Enter on the on-screen keyboard; then Ctrl from the key row with l to clear the screen.
   adb shell input tap 1012 1332; sleep 1; adb shell input tap 294 1332; sleep 1; shot 13-typed-on-screen
@@ -56,7 +62,7 @@ if [ "$name" = phone ]; then
   typed | grep -qE '\$ ls' && echo "PASS on-screen typing" || { echo "FAIL on-screen typing"; missing=1; }
   tap Ctrl; shot 14-ctrl-held; adb shell input tap 1012 1332; sleep 2; shot 15-ctrl-l-cleared
 fi
-tap 'Hide keyboard'; tap Menu; sleep 1; shot 16-menu; tap Resume
+tap 'Hide keyboard'; bar Menu; sleep 1; shot 16-menu; tap Resume
 adb shell input keyevent 4; sleep 2; shot 17-back-opens-menu; tap Resume
 
 if [ "$name" = phone ]; then

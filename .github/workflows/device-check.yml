@@ -36,7 +36,7 @@ jobs:
           sudo apt-get update -q >/dev/null; sudo apt-get install -y -q xrdp xorgxrdp xterm openbox >/dev/null 2>&1
           pass=$(openssl rand -hex 6); echo "::add-mask::$pass"; echo "RDP_PASS=$pass" >> "$GITHUB_ENV"
           sudo useradd -m -s /bin/bash tester; echo "tester:$pass" | sudo chpasswd
-          printf 'openbox &\nexec xterm -maximized -fa Monospace -fs 14 -l -lf /tmp/typed.log\n' | sudo tee /home/tester/.xsession >/dev/null
+          printf 'openbox &\nsleep 2\nexec xterm -maximized -fa Monospace -fs 14 -l -lf /tmp/typed.log\n' | sudo tee /home/tester/.xsession >/dev/null
           sudo chown tester /home/tester/.xsession; sudo adduser xrdp ssl-cert >/dev/null
           sudo systemctl restart xrdp xrdp-sesman; sleep 2; ss -ltn | grep 3389
       - name: Start a virtual device
