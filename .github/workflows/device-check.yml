@@ -1,0 +1,55 @@
+name: Device check
+
+# Runs TVComp Mobile on virtual devices and keeps screenshots: phone, tablet, second screen, free window.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/device-check.yml', 'scripts/device-check.sh']
+
+permissions:
+  contents: write
+
+jobs:
+  device:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: phone, api: 35, size: 1260x2800, density: 480 }
+          - { name: tablet, api: 34, size: 2560x1600, density: 320 }
+          - { name: old-phone, api: 28, size: 720x1280, density: 320 }
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Get the app
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download builds -p TVComp-Mobile-to-sign.apk
+      - name: Start a virtual device
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules >/dev/null
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
+          image="system-images;android-${{ matrix.api }};google_apis;x86_64"
+          yes | "$sdk/sdkmanager" "$image" emulator platform-tools >/dev/null
+          echo no | "$sdk/avdmanager" create avd -n t -k "$image" --force >/dev/null
+          nohup "$ANDROID_HOME/emulator/emulator" -avd t -no-window -no-audio -no-boot-anim -no-snapshot \
+            -gpu swiftshader_indirect -memory 3072 -skin ${{ matrix.size }} > emulator.log 2>&1 &
+          timeout 400 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'
+          adb shell wm size ${{ matrix.size }}; adb shell wm density ${{ matrix.density }}
+          adb shell settings put global window_animation_scale 0
+          adb shell input keyevent 82
+      - name: Check the app
+        run: bash scripts/device-check.sh ${{ matrix.name }}
+      - name: Share the screenshots
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (cd shots && zip -q "../shots-${{ matrix.name }}.zip" *)
+          gh release upload builds "shots-${{ matrix.name }}.zip" --clobber

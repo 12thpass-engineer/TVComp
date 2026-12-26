@@ -1,8 +1,8 @@
 package com.example.tvremote
 
 import android.Manifest
-import android.app.Activity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -370,7 +370,7 @@ private fun HhChoice(title: String, detail: String, selected: Boolean, onClick: 
 /** Full screen while a computer is shown on the phone itself; a desktop mode keeps its own bars. */
 @Composable
 internal fun HandheldSessionWindow(refreshTick: Int) {
-    val activity = LocalContext.current as? Activity ?: return
+    val activity = LocalActivity.current ?: return
     val config = LocalConfiguration.current
     LaunchedEffect(refreshTick, config) {
         HandheldSession.desktop = DesktopMode.isActive(activity, HandheldPrefs(activity).screenMode)
