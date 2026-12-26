@@ -7,6 +7,7 @@ import android.database.ContentObserver
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.Window
@@ -123,9 +124,27 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private var leftAtMs = 0L
+
+    // Leaving the app locks it. The one exception is the short trip to TV Settings to turn on
+    // Special keys, which the app itself starts.
+    override fun onStop() {
+        super.onStop()
+        if (isChangingConfigurations) return
+        leftAtMs = SystemClock.elapsedRealtime()
+        if (!KeyboardCaptureService.isAwaitingSystemEnable(this)) lock()
+    }
+
+    private fun lock() {
+        if (!AppLock.unlocked) return
+        if (SessionState.connected) SessionState.disconnectToHome("Locked. Your computer session remains active.")
+        AppLock.unlocked = false
+    }
+
     override fun onResume() {
         super.onResume()
-        KeyboardCaptureService.foreground = true
+        if (leftAtMs != 0L && SystemClock.elapsedRealtime() - leftAtMs > 120_000L) lock()
+        leftAtMs = 0L        KeyboardCaptureService.foreground = true
         KeyboardCaptureService.ensureServiceEnabledIfPossible(this)
         if (KeyboardCaptureService.onHostResumed(this)) {
             incompleteA11yAttempt.value = true
@@ -190,12 +209,16 @@ class MainActivity : ComponentActivity() {
         setContent {
             val tick by uiRefreshTick.collectAsState()
             val incomplete by incompleteA11yAttempt.collectAsState()
-            TvCompApp(
-                refreshTick = tick,
-                incompleteA11yAttempt = incomplete,
-                onClearIncompleteAttempt = { incompleteA11yAttempt.value = false },
-                onRecheckDevices = { uiRefreshTick.value++ },
-            )
+            if (!AppLock.unlocked) {
+                PinScreen()
+            } else {
+                TvCompApp(
+                    refreshTick = tick,
+                    incompleteA11yAttempt = incomplete,
+                    onClearIncompleteAttempt = { incompleteA11yAttempt.value = false },
+                    onRecheckDevices = { uiRefreshTick.value++ },
+                )
+            }
         }
     }
 
